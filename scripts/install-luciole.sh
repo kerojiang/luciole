@@ -2,11 +2,13 @@
 # Luciole 安装 / 卸载脚本
 #
 #   install   安装程序、桌面项、运行时资源（翻译与字体）、hicolor 图标，
-#             并把应用图标同步进已安装的图标主题（noctalia 等只扫描 ~/.icons 与
-#             /usr/share/icons 的组件需要主题内副本）；system-file-manager 图标优先
+#             并把应用图标同步进已安装的图标主题（前缀 share/icons 与
+#             /usr/share/icons 下的可写主题；system-file-manager 图标优先
 #             使用主题自带图标（system-file-manager / file-manager / 常见文件管理器
-#             图标），主题完全没有时才回退指向 luciole 应用图标。
-#   uninstall 按安装记录清理上述文件，并恢复被替换 / 覆盖的原有主题图标与 MIME 关联。
+#             图标），主题完全没有时才回退指向 luciole 应用图标。当前安装不覆盖主题
+#             原图标，因此不再新建备份；只同步前缀内与 /usr/share/icons 下的可写主题，
+#             不读取、不修改用户家目录下的 ~/.icons（避免切换主题时改动用户图标）。
+#   uninstall 按安装记录清理上述文件，兼容恢复旧版脚本留下的主题图标备份，并撤销 MIME 关联。
 #   status    显示当前前缀下的安装记录概要。
 #
 # 用法:
@@ -19,7 +21,7 @@
 #                  系统级安装：sudo ./scripts/install-luciole.sh install --prefix /usr/local
 #   --binary PATH  指定要安装的 luciole 可执行文件
 #                  默认依次查找 build-ftp/luciole、build/luciole
-#   --no-themes    不向 ~/.icons 等目录下的图标主题写入图标（仍安装 hicolor 图标）
+#   --no-themes    不向图标主题写入图标（仍安装 hicolor 图标）
 #   -h, --help     显示本帮助
 set -euo pipefail
 
@@ -44,7 +46,7 @@ usage() {
                  系统级安装: sudo ./scripts/install-luciole.sh install --prefix /usr/local
   --binary PATH  指定要安装的 luciole 可执行文件
                  默认依次查找 build-ftp/luciole、build/luciole
-  --no-themes    不向 ~/.icons 等目录下的图标主题写入图标（仍安装 hicolor 图标）
+  --no-themes    不向图标主题写入图标（仍安装 hicolor 图标）
   -h, --help     显示本帮助
 USAGE
 }
@@ -145,12 +147,10 @@ FM_FALLBACKS=("file-manager.svg" "org.gnome.Nautilus.svg" "org.gnome.nautilus.sv
   "nautilus.svg" "org.kde.dolphin.svg" "dolphin.svg" "thunar.svg" "Thunar.svg")
 MIME_TYPE="inode/directory"
 
-BACKUP_SEQ=0
 MANIFEST_ADDED=0
+declare -A MANIFEST_SEEN=()
 declare -A SEEN_APP_DIR=()
 declare -A SEEN_THEME=()
-declare -A OLD_BACKUP_FILE=()
-declare -A OLD_BACKUP_LINK=()
 declare -A OLD_LINKS=()
 
 # 找到最接近的已存在目录，判断是否有写权限。
@@ -166,6 +166,12 @@ check_prefix_writable() {
 }
 
 manifest_add() {
+  # 同一种类同一路径只记录一次，便于重复安装时保留旧记录而不产生重复行
+  local key="$1:$2"
+  if [ -n "${MANIFEST_SEEN[$key]:-}" ]; then
+    return 0
+  fi
+  MANIFEST_SEEN["$key"]=1
   printf '%s' "$1" >>"$NEW_MANIFEST"
   shift
   local field
@@ -500,14 +506,24 @@ install_all() {
           # 保留上次安装创建的目录记录：重复安装时这些目录已存在，不会再被 ensure_dir 记录
           manifest_add dir "$a"
           ;;
+        file)
+          # 保留旧文件记录：新版本不再安装的同名文件在卸载时仍能清理
+          if [ -e "$a" ] || [ -L "$a" ]; then
+            manifest_add file "$a"
+          fi
+          ;;
+        theme)
+          # 保留旧主题记录：升级后即使不再写入该主题，卸载时仍刷新它的缓存
+          if [ -d "$a" ]; then
+            manifest_add theme "$a"
+          fi
+          ;;
         backup_file)
           if [ -f "$b" ]; then
-            OLD_BACKUP_FILE["$a"]="$b"
             manifest_add backup_file "$a" "$b"
           fi
           ;;
         backup_link)
-          OLD_BACKUP_LINK["$a"]="$b"
           manifest_add backup_link "$a" "$b"
           ;;
         link)
@@ -561,12 +577,12 @@ install_all() {
   log "hicolor 图标: $HICOLOR_APPS/$SYSTEM_ICON"
   log "hicolor 图标: $HICOLOR_APPS/$FM_LINK -> $SYSTEM_ICON"
 
-  # 5) 已安装的图标主题（noctalia 只扫描 ~/.icons 与 /usr/share/icons）
+  # 5) 已安装的图标主题（只同步前缀与 /usr/share/icons，不动用户的 ~/.icons）
   if [ "$INSTALL_THEMES" -eq 1 ]; then
     local roots=()
     local root
     local -A seen_roots=()
-    for root in "$HOME/.icons" "$PREFIX/share/icons" "/usr/share/icons"; do
+    for root in "$PREFIX/share/icons" "/usr/share/icons"; do
       [ -d "$root" ] || continue
       local real
       real="$(realpath -m -- "$root")"
@@ -586,7 +602,11 @@ install_all() {
         install_theme_icons "$theme"
       done
     done
-    log "已同步图标主题（$PREFIX 与 ~/.icons 下可写主题）"
+    if [ "${#roots[@]}" -gt 0 ]; then
+      log "已同步图标主题（可写主题根：${roots[*]}）"
+    else
+      log "没有可同步的图标主题根"
+    fi
   else
     log "已跳过图标主题同步（--no-themes）"
   fi
@@ -736,6 +756,8 @@ uninstall_all() {
     done
     rmdir -- "$BACKUP_DIR" 2>/dev/null || true
   fi
+  # 旧版安装器可能在共享数据目录下留下空的 scripts 目录；仅清理空目录
+  rmdir -- "$DATA_DIR/scripts" 2>/dev/null || true
   rmdir -- "$STATE_DIR" 2>/dev/null || true
   rmdir -- "$DATA_DIR" 2>/dev/null || true
   # 状态目录删除后，再尝试清理此前因包含状态目录而未能删除的上级目录

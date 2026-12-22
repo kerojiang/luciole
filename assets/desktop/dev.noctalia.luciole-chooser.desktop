@@ -2,6 +2,6 @@
 Type=Application
 Name=Luciole File Chooser
 Exec=luciole --file-chooser-service
-Icon=system-file-manager
+Icon=dev.noctalia.luciole
 Terminal=false
 NoDisplay=true

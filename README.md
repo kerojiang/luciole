@@ -26,6 +26,8 @@ A native Wayland file manager built to stay smooth: quick to start, fluid when s
 
 It offers grid, list and Miller column views, tabs, split view and rich file previews, and runs on any Wayland compositor. It also serves as the Open and Save file picker for other applications through xdg-desktop-portal. It pairs naturally with [Noctalia](https://github.com/noctalia-dev/noctalia) and [Umbriel](https://github.com/noctalia-dev/umbriel). Under the hood: C++23, direct Wayland and OpenGL ES, with no Qt or GTK.
 
+This fork builds on upstream Luciole 1.3.0 and adds an integrated AI assistant, SMB folder sharing, FTP/FTPS and NFS locations with active LAN discovery, document text previews, in-window audio/video playback and RAR archive creation; see [What's new in this fork](#whats-new-in-this-fork).
+
 <table>
   <tr>
     <td><a href="assets/screenshots/quick-look.png"><img src="assets/screenshots/quick-look.png" alt="Quick Look dialog previewing a wallpaper over the grid view" width="440" /></a></td>
@@ -56,13 +58,48 @@ To understand the values and philosophy guiding the project, read our [ethos](ht
 
 - **Browsing:** grid, list and optional Miller columns, with tabs, separate windows, split view, adjustable zoom, sortable detail columns and Type/Date Modified grouping in Grid and List
 - **Navigation and search:** clickable breadcrumbs, path completion, recursive filename search and instant filtering of the current folder
-- **Thumbnails and previews:** images, video, text and PDF pages, plus file and media metadata
+- **Thumbnails and previews:** images, video, text and PDF pages, text previews for DOC, DOCX, ODT and EPUB documents, in-window audio and video playback with play/pause and seeking, plus file and media metadata
 - **File operations:** copy, move, links, batch rename, folder merging, conflict choices, Trash and restoration, with [Undo and Redo](docs/user/undo-redo.md) for most actions
-- **Archives:** browse, create and extract, with password prompts for [encrypted formats](docs/user/archives.md#supported-inputs)
+- **Archives:** browse, create and extract ZIP, TAR, 7z and RAR archives, including split RAR volumes and password prompts for [encrypted formats](docs/user/archives.md#supported-inputs)
 - **Places:** an adaptive sidebar with shared bookmarks, mounted drives, LUKS unlock prompts and optional folder trees
+- **Network locations:** SFTP, SMB, FTP/FTPS, WebDAV and NFS folders as ordinary folders, including SMB server share listing, automatic discovery (WS-Discovery, DNS-SD and local subnet probing on standard ports) and server-side rename, copy and move
+- **Folder sharing:** share local folders over SMB through Samba usershares, with comment, writable and guest options
+- **AI assistant:** an optional, self-drawn panel for OpenAI-compatible endpoints, with Markdown replies, folder and selection context, file listing/reading/writing, and Bash or Python script generation with dry run, explicit confirmation and a configurable forbidden-command list
 - **File picker:** a [portal backend](docs/user/file-picker.md) that provides Luciole's Open and Save dialogs to other applications
-- **Desktop integration:** SFTP, SMB and WebDAV locations, Open With, terminal actions and [custom scripts](docs/user/scripts.md)
-- **Configuration:** built-in settings, live-reloaded TOML, icon themes and configurable colors
+- **Desktop integration:** SFTP, SMB, FTP/FTPS, WebDAV and NFS locations, Open With, terminal actions and [custom scripts](docs/user/scripts.md)
+- **Configuration:** built-in settings (including the AI assistant), live-reloaded TOML, icon themes and configurable colors
+
+## What's new in this fork
+
+This fork is based on upstream Luciole 1.3.0 (including the #542 extraction-conflict fix). The following changes were added on 2026-12-22:
+
+- **AI assistant**
+  - New optional panel, opened from the toolbar AI button or the **AI Assistant** context-menu entry, drawn with Luciole's own C++ UI toolkit (no GTK or Qt dependency).
+  - Uses OpenAI-compatible `/chat/completions` endpoints (for example OpenAI, OpenRouter or Ollama) and is configured in **Settings → AI** or the `[ai]` / `[ai.safety]` tables of `config.toml`; the API key is stored in `config.toml` and environment variables are not used.
+  - Works in local folders and uses the current folder and selection as context. The model can list, read and write files, and can propose Bash or Python scripts as a dry run or an execution request. Dry runs make no changes; execution requests wait for explicit **Run**/**Cancel** confirmation when **Require confirmation** is on. Every script passes the static safety check before it runs.
+  - A static safety check blocks scripts containing the configured forbidden commands (defaults: `sudo`, `su`, `rm`, `mkfs`, `dd`, `shutdown`, `reboot`); commands not listed are allowed. Scripts that delete, move, copy, write or change permissions are flagged with warnings.
+  - Replies are rendered as Markdown: headings, paragraphs, lists, quotes, fenced code blocks, tables, horizontal rules, bold, italic, strikethrough, inline code and links; long replies wrap and scroll instead of being clipped.
+  - The input-method candidate window follows the caret in the AI panel.
+- **Context menu**
+  - Replaced the AI submenu with a direct **AI Assistant** entry that opens the panel.
+  - Added **Share This Folder** for local folders when Samba usershare tooling is available.
+- **Folder sharing (SMB)**
+  - Share, update and stop sharing a local folder through Samba usershares, with share name, comment, writable and guest options; existing shares for the folder are detected, and guest access is only offered when Samba allows it.
+- **Network locations and discovery**
+  - Added NFS (`nfs://server/export/path`), explicit FTPS (`ftps://`, default port 21), implicit FTPS (`ftpis://`, default port 990) and the `webdav://` / `webdavs://` aliases (opening `dav://` / `davs://`).
+  - DNS-SD discovery lists advertised SMB, SFTP, FTP, FTPS, WebDAV and NFS file services; advertised NFS services are shown when they include a share path.
+  - New local subnet probe scans the /24 block of every active IPv4 interface for servers that do not advertise themselves: SMB 445, FTP 21, SFTP 22 (requires an `SSH-` banner), WebDAV 80/443 (`OPTIONS /` reply with a `DAV:` header, including 401/403 replies) and NFS 2049 (export paths queried through rpcbind/mount). Only standard ports are probed; non-standard ports must be opened directly. Probe results are merged and de-duplicated with WS-Discovery and DNS-SD, and stop when the Network view closes.
+- **Archives**
+  - Create RAR archives through the `rar` CLI, with password support and optional split volumes (size in KB/MB/GB, written as `name.part1.rar`, `name.part2.rar`, …).
+  - Symbolic links are stored as links in RAR archives (`rar -ol`) instead of being followed.
+  - RAR `.partN.rar` volume sets are recognized and browsable, read in order from `part1` onward; `.rar.NNN`, `.rNN` and `.sNN` names are not treated as RAR volumes. Extraction progress reports total bytes and items when known.
+- **Previews and media**
+  - Text preview for DOC, DOCX, ODT and EPUB documents alongside the existing plain-text and PDF previews.
+  - In-window audio and video playback using libmpv, with play/pause and seeking, rendered in the preview area.
+- **Installation and integration**
+  - Added `scripts/install-luciole.sh` with `install`, `uninstall` and `status` commands, `--prefix`, `--binary` and `--no-themes` options; it records installed files, links and MIME associations in a manifest, keeps old records across upgrades, removes legacy empty directories on uninstall and never modifies `~/.icons`.
+  - Desktop entries use `Icon=dev.noctalia.luciole` so the dock and application menu show the Luciole icon.
+  - Updated protocol documentation, GVfs backend requirements, translations and tests for the new network protocols, sharing, archives and previews.
 
 ## Install and run
 
@@ -73,9 +110,19 @@ luciole
 luciole ~/Downloads
 ```
 
+For a source checkout, this fork also includes a prefix-based helper:
+
+```sh
+./scripts/install-luciole.sh install --prefix /usr/local   # or ~/.local, the default
+./scripts/install-luciole.sh status --prefix /usr/local
+./scripts/install-luciole.sh uninstall --prefix /usr/local
+```
+
+It installs the binary, both desktop entries, translations, fonts and icons, sets the `inode/directory` default and refreshes desktop/icon caches, recording what it created so uninstall can clean it up. Use `--no-themes` to skip icon-theme syncing, or `--binary PATH` to install a specific build. For a distribution-style install to `/usr`, use `meson install -C <builddir>` as described in the [installation guide](docs/user/installation.md).
+
 ## Configuration
 
-Open Settings with Ctrl+, or from the main menu; changes apply immediately. For manual configuration, use `~/.config/luciole/config.toml`. The [configuration guide](docs/user/configuration.md) covers every preference.
+Open Settings with Ctrl+, or from the main menu; changes apply immediately. **Settings → AI** configures the AI assistant (enabled, provider, API base URL, API key, model, request timeout, confirmation and forbidden commands). For manual configuration, use `~/.config/luciole/config.toml`. The [configuration guide](docs/user/configuration.md) covers every preference.
 
 ## Contributing
 
