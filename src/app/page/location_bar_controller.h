@@ -60,7 +60,7 @@ public:
   // Opens `target` from a breadcrumb and focuses the file list.
   void openBreadcrumb(const luciole::Location& target) { breadcrumbClick(target); }
   void openFilter(bool selectAll = true, bool preserveTextInput = false);
-  // Switches the search field between searching subfolders and filtering the current folder.
+  // Cycles the search field between searching subfolders and filtering the current folder.
   void toggleSearchScope();
   void clearCompletions();
   // Completes the edited location for a Tab press with `modifiers` that the window handles.
@@ -128,6 +128,9 @@ private:
   void rebuildBreadcrumbs();
   void changeNameFilter(const std::string& text);
   void closeFilter();
+  enum class SearchFieldMode : std::uint8_t { Search, Filter };
+  void cycleSearchMode();
+  void setSearchMode(SearchFieldMode mode);
   void focusResults();
 
   PageContext& m_page;
@@ -157,6 +160,7 @@ private:
   bool m_breadcrumbsDirty = true;
   bool m_editingLocation = false;
   bool m_filterOpen = false;
+  SearchFieldMode m_searchMode = SearchFieldMode::Search;
   bool m_locationInvalid = false;
   std::string m_displayedLocation;
   luciole::PathCompletion m_pathCompletion;

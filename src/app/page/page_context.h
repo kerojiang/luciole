@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ai/ai_types.h"
 #include "app/workspace_command.h"
 #include "browser/action_registry.h"
 #include "fs/location.h"
@@ -134,6 +135,18 @@ public:
   virtual bool hasOtherPane() const = 0;
   // True while the page chooses files for a FileChooser portal request: no launching, menus, drags or jobs.
   virtual bool choosing() const = 0;
+  // True while the AI script assistant is enabled in config.toml; drives menu entries and the toolbar AI mode.
+  virtual bool aiEnabled() const = 0;
+  // The active [ai] configuration, shown and edited by the AI settings page.
+  virtual luciole::ai::AiConfig aiConfig() const = 0;
+  // Writes [ai] / [ai.safety] to config.toml and reloads it; returns false with `error` set on failure.
+  virtual bool saveAiConfig(const luciole::ai::AiConfig& config, std::string& error) = 0;
+  // Opens the AI assistant panel for the current folder with an optional prefilled instruction.
+  virtual void openAiPanel(std::string instruction) = 0;
+  // True while Samba's usershare tools are installed; drives the folder context menu share entry.
+  virtual bool smbShareAvailable() const = 0;
+  // Opens the SMB share dialog for a native folder.
+  virtual void openSmbShare(std::string folder) = 0;
   // Sends `command` to the workspace, if it listens; `pending` becomes the request a pane transfer uses.
   virtual void requestWorkspace(
       WorkspaceCommand command, std::optional<luciole::Location> location, std::optional<luciole::ActionRequest> pending

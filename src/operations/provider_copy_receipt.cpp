@@ -20,6 +20,15 @@ namespace {
   std::mutex cleanupMutex;
   std::vector<FileError> cleanupErrors;
   constexpr const char* kMarker = "history-token";
+  bool ftpScheme(const Location& location) {
+    const auto& uri = location.uri();
+    return uri.starts_with("ftp:") || uri.starts_with("ftps:") || uri.starts_with("ftpis:");
+  }
+  bool davScheme(const Location& location) {
+    const auto& uri = location.uri();
+    return uri.starts_with("dav:") || uri.starts_with("davs:") || uri.starts_with("dav+sd:")
+        || uri.starts_with("davs+sd:");
+  }
 
   // Cleanup is best effort; request cancellation rather than holding shutdown indefinitely on a lost server.
   class CleanupDeadline {
@@ -57,18 +66,23 @@ namespace {
     }
   }
   void restrictDirectory(const Location& location, const CancelToken& token) {
-    GError* error = nullptr;
-    if (!g_file_set_attribute_uint32(
-            gioFile(location).get(), G_FILE_ATTRIBUTE_UNIX_MODE, 0700, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
-            gioCancellable(token), &error
-        )) {
-      fail(error);
+    // FTP servers do not implement SITE CHMOD, so a private 0700 mode cannot be
+    // enforced server-side. The nonce marker below still detects tampering.
+    const bool ftp = ftpScheme(location);
+    if (!ftp) {
+      GError* error = nullptr;
+      if (!g_file_set_attribute_uint32(
+              gioFile(location).get(), G_FILE_ATTRIBUTE_UNIX_MODE, 0700, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
+              gioCancellable(token), &error
+          )) {
+        fail(error);
+      }
     }
     const auto value = ph::info(location, token);
     if (readIsSymlink(value.get())
         || g_file_info_get_file_type(value.get()) != G_FILE_TYPE_DIRECTORY
-        || !g_file_info_has_attribute(value.get(), G_FILE_ATTRIBUTE_UNIX_MODE)
-        || (g_file_info_get_attribute_uint32(value.get(), G_FILE_ATTRIBUTE_UNIX_MODE) & 0777U) != 0700U) {
+        || (!ftp && (!g_file_info_has_attribute(value.get(), G_FILE_ATTRIBUTE_UNIX_MODE)
+                    || (g_file_info_get_attribute_uint32(value.get(), G_FILE_ATTRIBUTE_UNIX_MODE) & 0777U) != 0700U))) {
       throwFileError(FileErrorKind::Unsupported, i18n::tr("transfer.remote-undo.no-private-storage"));
     }
   }
@@ -95,9 +109,10 @@ namespace {
   }
   void marker(const Location& anchor, const std::string& nonce, const CancelToken& token) {
     const auto folder = ph::info(anchor, token);
+    const bool ftp = ftpScheme(anchor);
     if (readIsSymlink(folder.get())
         || g_file_info_get_file_type(folder.get()) != G_FILE_TYPE_DIRECTORY
-        || (g_file_info_get_attribute_uint32(folder.get(), G_FILE_ATTRIBUTE_UNIX_MODE) & 0777U) != 0700U) {
+        || (!ftp && (g_file_info_get_attribute_uint32(folder.get(), G_FILE_ATTRIBUTE_UNIX_MODE) & 0777U) != 0700U)) {
       throwFileError(FileErrorKind::Changed, i18n::tr("transfer.remote-undo.storage-changed"));
     }
     const auto path = anchor.child(kMarker);
@@ -654,9 +669,7 @@ std::shared_ptr<const luciole::ProviderCopyEffect> luciole::ProviderCopyEffect::
     const Location& destination, const Location& staged, provider_history::Budget& budget, const CancelToken& token,
     bool replacement, const std::optional<Location>& historyRoot
 ) {
-  const bool local = destination.uri().starts_with("smb:")
-      || destination.uri().starts_with("dav:")
-      || destination.uri().starts_with("davs:");
+  const bool local = destination.uri().starts_with("smb:") || davScheme(destination) || ftpScheme(destination);
   if (local) {
     return prepareLocal(destination, staged, budget, token, replacement, historyRoot);
   }
@@ -674,14 +687,20 @@ std::shared_ptr<const luciole::ProviderCopyEffect> luciole::ProviderCopyEffect::
     const Location& source, const Location& destination, const Location& staged, provider_history::Budget& budget,
     const CancelToken& token, bool replacement, const std::optional<Location>& historyRoot
 ) {
+  const bool ftp = ftpScheme(source) && ftpScheme(destination);
   if (!transferLinkTarget(source, destination)
-      || (!source.isNative() && !source.uri().starts_with("sftp:"))
-      || (!destination.isNative() && !destination.uri().starts_with("sftp:"))) {
+      || (!source.isNative() && !source.uri().starts_with("sftp:") && !ftp)
+      || (!destination.isNative() && !destination.uri().starts_with("sftp:") && !ftp)) {
     throwFileError(FileErrorKind::Unsupported, i18n::tr("transfer.remote-undo.move-namespace"));
   }
   auto parents = containingFolders(source, source.resolve("/"), token);
   auto original = ph::capture(source, budget, token);
-  auto effect = prepare(destination, staged, budget, token, replacement, historyRoot);
+  // FTP move undo needs a server-side history anchor (rename back on the same
+  // server). Copy undo keeps its local /tmp history via prepare(). Force the
+  // server-side path here regardless of the destination scheme's local policy.
+  auto effect = ftp
+      ? prepareWithStorage(destination, staged, budget, token, replacement, historyRoot, false)
+      : prepare(destination, staged, budget, token, replacement, historyRoot);
   auto& storage = *effect->m_storage;
   if (storage.local || !sameContents(original, storage.tree)) {
     throwFileError(FileErrorKind::Changed, i18n::tr("transfer.remote-undo.source-differs"));

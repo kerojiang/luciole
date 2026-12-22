@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <condition_variable>
 #include <csignal>
+#include <filesystem>
 #include <fcntl.h>
 #include <mutex>
 #include <ranges>
@@ -142,6 +143,7 @@ namespace {
     std::array<char, 64U * 1024U> buffer{};
     std::uint64_t total = 0;
     std::string prefix;
+    PercentScanner progressScanner;
     auto* stream = g_subprocess_get_stdout_pipe(child.process.get());
     while (true) {
       work.check();
@@ -159,6 +161,13 @@ namespace {
         throwFileError(FileErrorKind::Unsupported, i18n::tr("archive.provider.output-limit"));
       }
       total += bytes;
+      // Extraction reports progress with -bsp1; map the tool's percentage onto the catalog byte total.
+      if (const auto percent = progressScanner.feed({buffer.data(), bytes})) {
+        if (const auto totalBytes = work.progress.totalBytes.load()) {
+          const auto value = *percent >= 100 ? totalBytes : (totalBytes / 100U) * *percent;
+          work.progress.bytes.store(std::min(value, totalBytes));
+        }
+      }
       if (probe) {
         // Providers flush the initial prompt before reading input. Match only that preamble,
         // including a prompt split across reads, never a field or later diagnostic.
@@ -299,12 +308,25 @@ std::optional<int> luciole::archive_work::runArchiveProvider(
   const Fd sender(sockets[0]);
   g_subprocess_launcher_take_stdin_fd(launcher.get(), sockets[1]);
   const auto terminal = privateTerminal(launcher.get());
-  const auto source = input.duplicateSingle();
-  const int descriptor = ::fcntl(source.get(), F_DUPFD_CLOEXEC, 4);
-  if (descriptor < 0) {
-    systemError(i18n::tr("archive.provider.source-pass-failed"));
+  // RAR volumes are found by 7-Zip from the first volume's name beside it, which a
+  // descriptor cannot carry, so a volume set is passed by path instead.
+  std::string sourcePath;
+  if (input.rarVolumes()) {
+    const auto paths = input.sourcePaths();
+    if (paths.empty()) {
+      throwFileError(FileErrorKind::Unsupported, i18n::tr("archive.input.ordinary-file-required"));
+    }
+    std::error_code ignored;
+    const auto absolute = std::filesystem::absolute(paths.front(), ignored);
+    sourcePath = ignored ? paths.front().native() : absolute.native();
+  } else {
+    const auto source = input.duplicateSingle();
+    const int descriptor = ::fcntl(source.get(), F_DUPFD_CLOEXEC, 4);
+    if (descriptor < 0) {
+      systemError(i18n::tr("archive.provider.source-pass-failed"));
+    }
+    g_subprocess_launcher_take_fd(launcher.get(), descriptor, 3);
   }
-  g_subprocess_launcher_take_fd(launcher.get(), descriptor, 3);
   rlim_t seconds = RLIM_INFINITY;
   if (work.deadline != Clock::time_point::max()) {
     const auto remaining = std::chrono::duration_cast<std::chrono::seconds>(work.deadline - Clock::now()).count();
@@ -312,7 +334,24 @@ std::optional<int> luciole::archive_work::runArchiveProvider(
   }
   Limits limits{::getpid(), static_cast<rlim_t>(fileLimit), seconds};
   g_subprocess_launcher_set_child_setup(launcher.get(), childSetup, &limits, nullptr);
-  Child child{GioPtr<GSubprocess>(g_subprocess_launcher_spawnv(launcher.get(), argv.data(), nullptr))};
+  std::vector<std::string> replacedArguments;
+  std::vector<const char*> spawnArguments;
+  const char* const* arguments = argv.data();
+  if (!sourcePath.empty()) {
+    for (const auto* argument : argv) {
+      if (!argument) {
+        break;
+      }
+      replacedArguments.push_back(std::string_view(argument) == kArchiveProviderSource ? sourcePath : std::string(argument));
+    }
+    spawnArguments.reserve(replacedArguments.size() + 1);
+    for (auto& argument : replacedArguments) {
+      spawnArguments.push_back(argument.c_str());
+    }
+    spawnArguments.push_back(nullptr);
+    arguments = spawnArguments.data();
+  }
+  Child child{GioPtr<GSubprocess>(g_subprocess_launcher_spawnv(launcher.get(), arguments, nullptr))};
   if (!child.process) {
     throwFileError(FileErrorKind::Unavailable, i18n::tr("archive.provider.start-failed"));
   }

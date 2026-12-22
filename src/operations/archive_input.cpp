@@ -1,5 +1,6 @@
 #include "operations/archive_input.h"
 
+#include "fs/gio_ptr.h"
 #include "i18n/i18n.h"
 
 #include <algorithm>
@@ -8,6 +9,7 @@
 #include <fcntl.h>
 #include <format>
 #include <limits>
+#include <map>
 #include <set>
 #include <unistd.h>
 
@@ -72,6 +74,70 @@ std::vector<std::string> luciole::archive_work::Input::discover() const {
   return names;
 }
 
+std::vector<std::string> luciole::archive_work::Input::discoverRarVolumes() const {
+  const int fd = ::openat(m_parent.get(), ".", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+  if (fd < 0) {
+    systemError(i18n::tr("archive.rar-volume.inspect-failed"));
+  }
+  const std::unique_ptr<DIR, CloseDirectory> stream(::fdopendir(fd));
+  if (!stream) {
+    const int code = errno;
+    ::close(fd);
+    errno = code;
+    systemError(i18n::tr("archive.rar-volume.inspect-failed"));
+  }
+  const luciole::GString loweredPrefix(g_ascii_strdown(m_prefix.c_str(), -1));
+  const std::string head = std::string(loweredPrefix.get()) + ".part";
+  std::map<unsigned, std::string> found;
+  for (;;) {
+    m_work.check();
+    errno = 0;
+    const auto* entry = ::readdir(stream.get());
+    if (!entry) {
+      if (errno) {
+        systemError(i18n::tr("archive.rar-volume.inspect-failed"));
+      }
+      break;
+    }
+    const std::string_view name(entry->d_name);
+    if (name.size() <= head.size() + 4) {
+      continue;
+    }
+    const luciole::GString lowered(g_ascii_strdown(std::string(name).c_str(), -1));
+    const std::string_view text(lowered.get());
+    if (!text.starts_with(head) || !text.ends_with(".rar")) {
+      continue;
+    }
+    const auto middle = text.substr(head.size(), text.size() - head.size() - 4);
+    if (middle.empty() || middle.size() > 6
+        || !std::ranges::all_of(middle, [](char c) { return c >= '0' && c <= '9'; })) {
+      continue;
+    }
+    unsigned value = 0;
+    for (const auto c : middle) {
+      value = value * 10U + static_cast<unsigned>(c - '0');
+    }
+    if (!value || !found.emplace(value, std::string(name)).second) {
+      throwFileError(FileErrorKind::InvalidArgument, i18n::tr("archive.rar-volume.ambiguous"));
+    }
+  }
+  if (found.empty()) {
+    throwFileError(FileErrorKind::Missing, i18n::tr("archive.rar-volume.part-missing", "part", "1"));
+  }
+  std::vector<std::string> names;
+  names.reserve(found.rbegin()->first);
+  for (unsigned index = 1; index <= found.rbegin()->first; ++index) {
+    const auto part = found.find(index);
+    if (part == found.end()) {
+      throwFileError(
+          FileErrorKind::Missing, i18n::tr("archive.rar-volume.part-missing", "part", std::to_string(index))
+      );
+    }
+    names.push_back(part->second);
+  }
+  return names;
+}
+
 luciole::archive_work::Input::Input(const Location& source, Work& work)
     : m_work(work), m_parentPath(std::filesystem::path(native(source)).parent_path().native()),
       m_parent(opened(::open(m_parentPath.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC))),
@@ -83,8 +149,15 @@ luciole::archive_work::Input::Input(const Location& source, Work& work)
     if (*part != 1) {
       throwFileError(FileErrorKind::InvalidArgument, i18n::tr("archive.split-zip.open-first"));
     }
+    m_kind = Kind::SplitZip;
     m_prefix = name.substr(0, name.size() - 3);
     names = discover();
+  } else if (rarPartVolume(name)) {
+    m_kind = Kind::RarVolumes;
+    const luciole::GString lower(g_ascii_strdown(name.c_str(), -1));
+    const auto cut = std::string_view(lower.get()).rfind(".part");
+    m_prefix = name.substr(0, cut);
+    names = discoverRarVolumes();
   }
   std::set<std::pair<dev_t, ino_t>> identities;
   for (const auto& part : names) {
@@ -106,7 +179,7 @@ luciole::archive_work::Input::Input(const Location& source, Work& work)
       throwFileError(FileErrorKind::Unsupported, i18n::tr("archive.input.seekable-size-limit"));
     }
   }
-  if (!split()) {
+  if (m_parts.size() == 1) {
     m_fingerprint = m_parts.front().original;
   } else {
     for (const auto& part : m_parts) {
@@ -190,6 +263,12 @@ void luciole::archive_work::Input::unchanged() const {
     const auto names = discover();
     if (names.size() != m_parts.size() || !std::ranges::equal(names, m_parts, {}, {}, &Part::name)) {
       throwFileError(FileErrorKind::Changed, i18n::tr("archive.split-zip.set-changed"));
+    }
+  }
+  if (rarVolumes()) {
+    const auto names = discoverRarVolumes();
+    if (names.size() != m_parts.size() || !std::ranges::equal(names, m_parts, {}, {}, &Part::name)) {
+      throwFileError(FileErrorKind::Changed, i18n::tr("archive.rar-volume.set-changed"));
     }
   }
 }

@@ -10,7 +10,7 @@ Luciole is a file manager for Wayland. Folders with thousands of files scroll wi
 - Previews images, video, text and PDFs in a side panel, so you can check a file without opening it.
 - Copies, moves, renames and deletes, with undo and redo and a Trash you can restore from.
 - Browses archives like folders and can extract or create them.
-- Opens SFTP, SMB and WebDAV locations next to your local folders.
+- Opens SFTP, SMB, FTP/FTPS, WebDAV and NFS locations next to your local folders.
 - Can answer the Open and Save dialogs of other applications.
 - Takes its colors from the Noctalia palette when one is installed.
 

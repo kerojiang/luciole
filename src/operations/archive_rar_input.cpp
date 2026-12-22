@@ -35,7 +35,7 @@ namespace {
     invalid();
   }
   // Returns true for an encryption header (headers encrypted with a password).
-  bool validateRar5(std::span<const unsigned char> bytes) {
+  bool validateRar5(std::span<const unsigned char> bytes, bool allowVolumes) {
     std::size_t position = 12; // Signature and header CRC32; libarchive verifies CRCs.
     const auto size = varint(bytes, position);
     if (!size || size > 2U * 1024U * 1024U) {
@@ -57,7 +57,7 @@ namespace {
     if (position > end || extra > end - position || data) {
       invalid();
     }
-    if (archiveFlags & 3U) {
+    if ((archiveFlags & 3U) && !allowVolumes) {
       multipart();
     }
     return false;
@@ -83,13 +83,13 @@ luciole::archive_work::RarInput luciole::archive_work::validateRarInput(Input& i
       invalid();
     }
     const auto flags = little16(bytes, 10);
-    if (flags & 1U) {
+    if ((flags & 1U) && !input.rarVolumes()) {
       multipart();
     }
     return (flags & 0x80U) ? RarInput::Rar4Encrypted : RarInput::Rar4;
   }
   if (prefix[6] == 1 && count >= 8 && prefix[7] == 0) {
-    return validateRar5(bytes) ? RarInput::Rar5Encrypted : RarInput::Rar5;
+    return validateRar5(bytes, input.rarVolumes()) ? RarInput::Rar5Encrypted : RarInput::Rar5;
   }
   invalid();
 }
@@ -152,7 +152,48 @@ namespace {
   }
 } // namespace
 
+namespace {
+  // A volume set's intermediate end headers stop libarchive's data skip before the last volume,
+  // so the offset captured before EOF no longer points at the final end header. Locate the real
+  // one by scanning the tail for a checksum-valid end-of-archive header that ends exactly at EOF.
+  std::int64_t lastRar5EndOffset(luciole::archive_work::Input& input, luciole::archive_work::Work& work) {
+    const auto total = input.seek(0, SEEK_END);
+    for (std::int64_t size = 8; size <= 64 && size <= total; ++size) {
+      work.check();
+      const auto offset = total - size;
+      input.seek(offset, SEEK_SET);
+      std::array<unsigned char, 64> bytes{};
+      if (input.read(std::span(reinterpret_cast<char*>(bytes.data()), static_cast<std::size_t>(size)))
+          != static_cast<std::size_t>(size)) {
+        continue;
+      }
+      const auto span = std::span(bytes).first(static_cast<std::size_t>(size));
+      std::uint32_t expected = 0;
+      for (unsigned i = 0; i < 4; ++i) {
+        expected |= static_cast<std::uint32_t>(bytes[i]) << (i * 8);
+      }
+      if (crc32(span.subspan(4)) != expected) {
+        continue;
+      }
+      std::size_t position = 4;
+      const auto headerSize = varint(span, position);
+      if (!headerSize || position + headerSize != span.size()) {
+        continue;
+      }
+      const auto type = varint(span, position);
+      if (type == 5) {
+        return offset;
+      }
+    }
+    invalid();
+  }
+} // namespace
+
 void luciole::archive_work::validateRar5End(Input& input, std::int64_t offset, Work& work) {
+  if (input.rarVolumes()) {
+    offset = lastRar5EndOffset(input, work);
+  }
+  input.seek(offset, SEEK_SET);
   input.seek(offset, SEEK_SET);
   std::size_t metadata = 0;
   for (std::size_t count = 0; count < work.limits.maxEntries; ++count) {
@@ -171,6 +212,11 @@ void luciole::archive_work::validateRar5End(Input& input, std::int64_t offset, W
     if (type == 5) {
       const auto endFlags = varint(header, position);
       if (endFlags & 1U) {
+        // Bit 0 marks another volume follows; a set read from part1 to its last
+        // present file only reaches this marker when the next volume is missing.
+        if (input.rarVolumes()) {
+          throwFileError(FileErrorKind::Missing, i18n::tr("archive.rar-volume.next-missing"));
+        }
         multipart();
       }
       if (data || position > header.size() - extra) {

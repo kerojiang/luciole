@@ -87,7 +87,8 @@ namespace luciole {
     bool inspect(Location source, std::shared_ptr<const ArchiveLease> lease = {});
     bool compress(
         std::vector<Location> sources, Location destinationFile, ArchiveFormat format,
-        ArchiveCompressionLevel level = ArchiveCompressionLevel::Balanced, std::string password = {}
+        ArchiveCompressionLevel level = ArchiveCompressionLevel::Balanced, std::string password = {},
+        std::string volume = {}
     );
     // `expected` is a catalog of `source` read earlier, by this or another instance; extraction fails when the
     // archive no longer matches it. Without one, the catalog this instance read is used. Batch preflight can

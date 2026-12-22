@@ -609,11 +609,8 @@ namespace {
   }
   void publishExtractionTotals(
       Work& work, const ArchiveCatalog& contents, const std::map<std::string, std::size_t>& entries,
-      const std::set<std::string>& wanted, const std::set<std::string>& bodies, bool providerRun
+      const std::set<std::string>& wanted, const std::set<std::string>& bodies
   ) {
-    if (providerRun) {
-      return;
-    }
     std::uint64_t selectedBytes = 0;
     bool sizesKnown = true;
     for (const auto& path : bodies) {
@@ -774,7 +771,7 @@ luciole::archive_work::Prepared luciole::archive_work::extract(
   for (const auto& path : bodies) {
     addSize(stagingBytes, dataSize(path));
   }
-  publishExtractionTotals(work, *contents, entries, wanted, bodies, reader.nativeSevenZip());
+  publishExtractionTotals(work, *contents, entries, wanted, bodies);
   requireSpace(data.get(), stagingBytes);
   if (mode == ExtractMode::Publish) {
     const auto parent = opened(::open(destinationParent.c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC));
@@ -827,7 +824,6 @@ luciole::archive_work::Prepared luciole::archive_work::extract(
         if (output.close() != 0) {
           systemError(i18n::tr("archive.extract.close-failed"));
         }
-        work.progress.completedItems.fetch_add(bodyUses.at(path));
       } else {
         reader.skip();
       }
@@ -881,6 +877,7 @@ luciole::archive_work::Prepared luciole::archive_work::extract(
           systemError(i18n::tr("archive.extract.close-failed"));
         }
       }
+      work.progress.completedItems.fetch_add(1);
     }
   }
   for (const auto& path : wanted) {

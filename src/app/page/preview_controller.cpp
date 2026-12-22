@@ -10,6 +10,7 @@
 #include "i18n/i18n.h"
 #include "platform/desktop_integration.h"
 #include "render/render_context.h"
+#include "thumbnails/document_preview.h"
 #include "thumbnails/preview_service.h"
 #include "thumbnails/thumbnail_service.h"
 #include "ui/browser/action_shortcuts.h"
@@ -20,6 +21,7 @@
 #include "wayland/wayland_seat.h"
 
 #include <algorithm>
+#include <cmath>
 #include <utility>
 
 using Action = luciole::BrowserAction;
@@ -64,7 +66,15 @@ void PreviewController::sync() {
   const int pixelSide = luciole::previewImagePixels(
       pixels ? pixels->width : 0, pixels ? pixels->height : 0, size.first, size.second, renderer.renderScale(), quick
   );
-  m_preview.show(entry ? std::optional(*entry) : std::nullopt, pixelSide, prepared);
+  int mediaSide = 0;
+  const auto kind = entry ? luciole::previewKind(*entry) : luciole::PreviewKind::None;
+  if (kind == luciole::PreviewKind::Audio || kind == luciole::PreviewKind::Video) {
+    // Videos render by mpv's software renderer into the preview stage: bound frames by its physical size.
+    const auto stage = luciole::previewStage(size.first, size.second, quick, quickPreviewExpanded());
+    const float physical = std::max(stage.width, stage.height) * std::max(0.01F, renderer.renderScale());
+    mediaSide = static_cast<int>(std::clamp(std::ceil(physical), 240.0F, 1280.0F));
+  }
+  m_preview.show(entry ? std::optional(*entry) : std::nullopt, pixelSide, prepared, quick, mediaSide);
 }
 
 void PreviewController::openPreviewed(bool with) {
@@ -72,7 +82,11 @@ void PreviewController::openPreviewed(bool with) {
   if (!entry) {
     return;
   }
-  const auto request = m_page.requestFor({*entry});
+  openEntry(*entry, with);
+}
+
+void PreviewController::openEntry(luciole::DirectoryEntry entry, bool with) {
+  const auto request = m_page.requestFor({entry});
   const std::weak_ptr<int> lifetime = m_lifetime;
   DeferredCall::callLater([this, lifetime, request, entry, with] {
     if (lifetime.expired() || !m_page.active()) {
@@ -83,7 +97,7 @@ void PreviewController::openPreviewed(bool with) {
       return;
     }
     if (with) {
-      m_applications.show(*entry);
+      m_applications.show(entry);
     } else {
       m_page.dismissPopup();
       m_page.dispatchAction(Action::Open, request);
@@ -101,23 +115,32 @@ std::unique_ptr<FilePreviewView> PreviewController::makeView(bool quick) {
           m_page.dispatchAction(Action::ShowPreview);
         }
       },
-      [this] { openPreviewed(false); }, [this] { openPreviewed(true); }, [this] { toggleQuickPreviewExpanded(); }
+      [this] { openPreviewed(false); }, [this] { openPreviewed(true); }, [this] { toggleQuickPreviewExpanded(); },
+      [this] { m_preview.toggleMediaPlayback(); }, [this](double seconds) { m_preview.seekMedia(seconds); }
   );
 }
 
 bool PreviewController::quickPreviewExpanded() const {
   const auto& view = m_preview.snapshot();
+  const bool pdf = view.entry && luciole::previewKind(*view.entry) == luciole::PreviewKind::Pdf && view.image
+      && view.image->pixels;
+  const bool video = view.entry && luciole::previewKind(*view.entry) == luciole::PreviewKind::Video && view.media;
   return m_quickPreview
       && m_expandQuickPreview
       && view.entry
-      && (!view.text.empty()
-          || (view.status == luciole::PreviewStatus::Loading
-              && view.entry->contentType
-              && luciole::contentTypeIsText(*view.entry->contentType)));
+      && (!view.text.empty() || pdf || video
+          || (view.status == luciole::PreviewStatus::Loading && luciole::previewShowsText(*view.entry)));
 }
 
 void PreviewController::toggleQuickPreviewExpanded() {
-  if (m_quickPreview && m_page.popupSurface() && !m_preview.snapshot().text.empty()) {
+  if (!m_quickPreview || !m_page.popupSurface()) {
+    return;
+  }
+  const auto& view = m_preview.snapshot();
+  const bool pdf = view.entry && luciole::previewKind(*view.entry) == luciole::PreviewKind::Pdf && view.image
+      && view.image->pixels;
+  const bool video = view.entry && luciole::previewKind(*view.entry) == luciole::PreviewKind::Video && view.media;
+  if (!view.text.empty() || pdf || video) {
     m_expandQuickPreview = !m_expandQuickPreview;
     m_page.popupSurface()->requestLayout();
   }
@@ -132,6 +155,7 @@ std::pair<float, float> PreviewController::quickPreviewSize() const {
 }
 
 void PreviewController::showQuickPreview() {
+  // Audio and video play inside the dialog like any other preview; the dialog asks the service to autoplay them.
   m_expandQuickPreview = false;
   const auto height = quickPreviewSize().second;
   auto view = makeView(true);

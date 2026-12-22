@@ -201,7 +201,7 @@ luciole::archive_work::sevenZipCatalog(Input& input, Work& work, const Passwords
       ? maximum
       : work.limits.maxMetadataBytes + work.limits.maxEntries * recordBytes;
   const std::vector<std::string> arguments{"l",     "-slt",           "-ba", "-t" + std::string(type), "-bsp0",
-                                           "-bse1", "/proc/self/fd/3"};
+                                           "-bse1", std::string(kArchiveProviderSource)};
   for (const auto password : attempts(passwords)) {
     work.check();
     const auto result = run(input, work, password, arguments, outputLimit, 0);
@@ -225,12 +225,12 @@ void luciole::archive_work::extractSevenZip(
   }
   // Explicit include switches keep leading @ and - names literal on both CLI families.
   // -spd also disables wildcard matching.
-  std::vector<std::string> arguments{"x",     "-y",   "-t" + std::string(type), "-bso0", "-bsp0",
+  std::vector<std::string> arguments{"x",     "-y",   "-t" + std::string(type), "-bso0", "-bsp1",
                                      "-bse1", "-spd", "-o" + directory};
   for (const auto& name : names) {
     arguments.push_back(std::string(kSevenZipLiteralInclude) + name);
   }
-  arguments.emplace_back("/proc/self/fd/3");
+  arguments.emplace_back(std::string(kArchiveProviderSource));
   for (const auto password : attempts(passwords)) {
     work.check();
     // A failed attempt may leave partial output; every attempt starts empty.

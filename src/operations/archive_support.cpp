@@ -216,6 +216,47 @@ namespace luciole::archive_work {
       }
     }
   }
+  std::optional<unsigned> PercentScanner::feed(std::string_view chunk) {
+    m_tail.append(chunk);
+    std::optional<unsigned> latest;
+    for (std::size_t i = 0; i < m_tail.size(); ++i) {
+      if (m_tail[i] != '%') {
+        continue;
+      }
+      if (i + 1 >= m_tail.size()) {
+        break; // Wait for the bytes that mark a progress redraw.
+      }
+      const bool redraw = m_tail[i + 1] == '\b' || m_tail[i + 1] == '\r';
+      // 7-Zip prints a named percentage as " 29% - name".
+      const bool named = m_tail[i + 1] == ' ' && (i + 2 >= m_tail.size() || m_tail[i + 2] == '-');
+      if (!redraw && !named) {
+        continue;
+      }
+      if (m_tail[i + 1] == ' ' && i + 2 >= m_tail.size()) {
+        break; // Wait for the character after the space before accepting "NN% -".
+      }
+      std::size_t begin = i;
+      while (begin > 0 && i - begin < 3 && m_tail[begin - 1] >= '0' && m_tail[begin - 1] <= '9') {
+        --begin;
+      }
+      if (begin == i) {
+        continue;
+      }
+      unsigned value = 0;
+      for (std::size_t k = begin; k < i; ++k) {
+        value = value * 10U + static_cast<unsigned>(m_tail[k] - '0');
+      }
+      if (value <= 100) {
+        latest = value;
+      }
+    }
+    // A token is at most three digits and two delimiters; keep a short tail so tokens split
+    // across reads still parse without growing the buffer.
+    if (m_tail.size() > 16) {
+      m_tail.erase(0, m_tail.size() - 16);
+    }
+    return latest;
+  }
   std::string leaf(const std::string& path) {
     const auto slash = path.rfind('/');
     return slash == std::string::npos ? path : path.substr(slash + 1);

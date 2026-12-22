@@ -1240,6 +1240,12 @@ void Input::doLayout(Renderer& renderer) {
   updateInteractiveGeometry();
   applyVisualState();
   updateCursorVisibility();
+  // Layout can move the caret after a dialog resize, popup reposition or list scroll. Re-commit
+  // the text-input cursor rectangle; the service drops unchanged state and this path must not
+  // bump m_editRevision (unrelated layouts would otherwise cancel pending paste replies).
+  if (m_textInputService != nullptr && m_inputArea != nullptr && m_inputArea->focused()) {
+    m_textInputService->notifyClientStateChanged(this, TextInputChangeCause::Other);
+  }
 }
 
 void Input::handleKey(std::uint32_t sym, std::uint32_t utf32, std::uint32_t modifiers, bool preedit) {

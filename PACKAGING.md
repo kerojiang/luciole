@@ -122,7 +122,9 @@ Missing optional helpers do not prevent ordinary local browsing. File Roller, Ar
 
 ### GVfs and Trash
 
-Declare GVfs as a runtime dependency, not just a network-access recommendation. Include its GIO module, `gvfsd`, `gvfsd-trash`, mount data and session D-Bus activation files. Distributions split these among packages differently; installing client libraries alone is insufficient. Add the SFTP, SMB and WebDAV backends needed by the package.
+Declare GVfs as a runtime dependency, not just a network-access recommendation. Include its GIO module, `gvfsd`, `gvfsd-trash`, mount data and session D-Bus activation files. Distributions split these among packages differently; installing client libraries alone is insufficient. Add the SFTP, SMB, WebDAV, FTP/FTPS and NFS backends needed by the package.
+
+SMB needs `gvfsd-smb` and `smb.mount`; opening a server address also uses `gvfsd-smb-browse`. WebDAV needs `gvfsd-dav` with `dav.mount` (it also serves the DNS-SD `dav+sd`/`davs+sd` types). FTP, explicit FTPS and implicit FTPS share `gvfsd-ftp` with `ftp.mount`, `ftps.mount` and `ftpis.mount`. NFS needs `gvfsd-nfs`, `nfs.mount` and libnfs; Arch and Fedora package it as `gvfs-nfs`, Debian includes it in `gvfs-backends`. Secure WebDAV and FTPS also need `glib-networking` for GIO TLS.
 
 A usable session bus and daemon activation are required; a GNOME desktop session is not. Luciole uses GIO directly and does not require `gvfs-fuse`. Do not force `GIO_USE_VFS=local` in a packaged launcher: that test-only setting disables provider access.
 
@@ -134,7 +136,7 @@ iOS device access is optional and uses the GVfs AFC backend (`gvfsd-afc`, `afc.m
 
 SFTP needs `gvfsd-sftp`, its `sftp.mount` descriptor (which also advertises the `ssh` alias), and the SSH client used by that provider. An SSH client or the GIO client module alone does not supply SFTP browsing. Keep the backend executable, mount data and daemon activation available to the same desktop session as Luciole.
 
-DNS-SD discovery is optional and separate from SMB access. For example, Arch supplies [gvfs-dnssd](https://archlinux.org/packages/extra/x86_64/gvfs-dnssd/). Include the provider's GSettings schemas, mount data, executable and D-Bus activation files. Luciole's native WS-Discovery client uses the linked libraries above; neither `gvfs-wsdd` nor a `wsdd`, `wsdd2` or `wsdd-native` package is required. Do not require or enable a discovery daemon for Luciole. Direct SMB access still needs the GVfs SMB backend. Local firewall policy must permit outgoing UDP multicast and the corresponding replies for WS-Discovery; no privileged port or system service is required.
+DNS-SD discovery is optional and separate from SMB access. For example, Arch supplies [gvfs-dnssd](https://archlinux.org/packages/extra/x86_64/gvfs-dnssd/). The DNS-SD backend advertises `_ftp._tcp`, `_sftp-ssh._tcp`, `_webdav._tcp`, `_webdavs._tcp`, `_smb._tcp` and `_nfs._tcp` services; Luciole lists these file servers in Network and opens their target addresses. Include the provider's GSettings schemas, mount data, executable and D-Bus activation files. Luciole's native WS-Discovery client uses the linked libraries above; neither `gvfs-wsdd` nor a `wsdd`, `wsdd2` or `wsdd-native` package is required. Do not require or enable a discovery daemon for Luciole. Direct SMB access still needs the GVfs SMB backend. Local firewall policy must permit outgoing UDP multicast and the corresponding replies for WS-Discovery; no privileged port or system service is required.
 
 Native packages should use normal system GIO module paths. Nix wrappers expose the separately installed modules through `GIO_EXTRA_MODULES`; users of ordinary distribution packages should not need that export. TLS uses the provider and system trust configuration.
 

@@ -1,5 +1,7 @@
 #include "ui/controls/file_preview_view.h"
 
+#include "thumbnails/document_preview.h"
+
 #include "browser/location_presentation.h"
 #include "browser/time_format.h"
 #include "fs/gio_ptr.h"
@@ -12,18 +14,35 @@
 #include "ui/controls/folder_totals_view.h"
 #include "ui/controls/label.h"
 #include "ui/controls/selectable_label.h"
+#include "ui/controls/slider.h"
 #include "ui/dialogs/dialog_chrome.h"
 #include "ui/palette.h"
 #include "ui/style.h"
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <format>
 
 namespace {
   // Type icon shown on the stage when the file has neither an image nor a text preview, also while one loads.
   constexpr float kFallbackIconSize = 128.0F;
   constexpr float kStatusPillHeight = 20.0F;
+
+  // Playback clock as m:ss (h:mm:ss from an hour on).
+  std::string mediaTimeText(double seconds) {
+    if (!std::isfinite(seconds) || seconds < 0.0) {
+      seconds = 0.0;
+    }
+    const auto total = static_cast<long long>(seconds);
+    const auto hours = total / 3600;
+    const auto minutes = (total % 3600) / 60;
+    const auto secs = total % 60;
+    if (hours > 0) {
+      return std::format("{}:{:02}:{:02}", hours, minutes, secs);
+    }
+    return std::format("{}:{:02}", minutes, secs);
+  }
 
   // One compact contents line for a selected folder; Properties keeps the detailed inspection notes.
   std::string folderContentsLine(const luciole::FolderTotalsSnapshot& totals) {
@@ -36,9 +55,10 @@ namespace {
 
 FilePreviewView::FilePreviewView(
     luciole::FileIconCache& icons, bool quick, std::function<void()> close, std::function<void()> open,
-    std::function<void()> openWith, std::function<void()> toggleExpanded
+    std::function<void()> openWith, std::function<void()> toggleExpanded, std::function<void()> togglePlayback,
+    std::function<void(double)> seek
 )
-    : m_quick(quick) {
+    : m_togglePlayback(std::move(togglePlayback)), m_seek(std::move(seek)), m_quick(quick) {
   setDirection(FlexDirection::Vertical);
   setAlign(FlexAlign::Stretch);
   if (quick) {
@@ -136,6 +156,51 @@ FilePreviewView::FilePreviewView(
           std::move(page)
       )
   );
+  // Audio and video keep their controls right under the stage, like a player embedded in the preview.
+  auto mediaBar = ui::row(
+      {.out = &m_mediaBar,
+       .align = FlexAlign::Center,
+       .gap = Style::spaceSm,
+       .fillWidth = true,
+       .visible = false,
+       .participatesInLayout = false},
+      ui::button(
+          {.out = &m_playPause,
+           .glyph = "player-play",
+           .glyphSize = Style::baseGlyphSize,
+           .controlHeight = Style::controlHeightSm,
+           .variant = ButtonVariant::Default,
+           .tooltip = i18n::tr("preview.media.play"),
+           .padding = Style::spaceXs,
+           .width = Style::controlHeightSm,
+           .onClick = [this] {
+             if (m_togglePlayback) {
+               m_togglePlayback();
+             }
+           }}
+      ),
+      ui::slider(
+          {.out = &m_mediaSlider,
+           .minValue = 0.0,
+           .maxValue = 1.0,
+           .step = 0.0,
+           .value = 0.0,
+           .enabled = false,
+           .controlHeight = Style::controlHeightSm,
+           .wheelAdjustEnabled = false,
+           .flexGrow = 1.0F,
+           .onValueChanged = [this](double value) { onMediaSliderChanged(value); },
+           .onDragEnd = [this] { onMediaSliderDragEnd(); }}
+      ),
+      ui::label(
+          {.out = &m_mediaTime,
+           .text = "0:00 / 0:00",
+           .fontSize = Style::fontSizeCaption,
+           .maxLines = 1,
+           .configure = literal}
+      )
+  );
+  body->content()->addChild(std::move(mediaBar));
   body->content()->addChild(
       ui::label({.out = &m_name, .fontWeight = FontWeight::SemiBold, .maxLines = 3, .configure = literal})
   );
@@ -238,6 +303,20 @@ void FilePreviewView::sync(
     m_text->clearSelection();
     m_scroll->requestScrollToOffset(0);
     m_textScroll->requestScrollToOffset(0);
+    // Another item: drop the previous video frame and reset the transport row.
+    m_mediaImage.reset();
+    m_mediaFrameSerial = 0;
+    m_mediaDuration = 0.0;
+    m_scrubbing = false;
+    if (m_mediaSlider) {
+      m_updatingSlider = true;
+      m_mediaSlider->setRange(0.0, 1.0);
+      m_mediaSlider->setValue(0.0);
+      m_updatingSlider = false;
+    }
+    if (m_mediaTime) {
+      m_mediaTime->setText("0:00 / 0:00");
+    }
   }
   // The quick preview titles itself with the file name; the docked pane names it in the body. The empty-state hint
   // reads as plain secondary text.
@@ -276,22 +355,88 @@ void FilePreviewView::sync(
     );
     m_image->bind(luciole::iconSource(entry->icon), colorSpecFromRole(ColorRole::OnSurface));
   }
-  const auto* pixels = snapshot.image && snapshot.image->pixels ? &*snapshot.image->pixels : nullptr;
+  const auto kind = entry ? luciole::previewKind(*entry) : luciole::PreviewKind::None;
+  const bool media = kind == luciole::PreviewKind::Audio || kind == luciole::PreviewKind::Video;
+  const bool video = kind == luciole::PreviewKind::Video;
+  // A playing video shows the latest mpv frame, wrapped as a prepared image; until the first frame (or for audio)
+  // the thumbnail or type icon stands in.
+  std::shared_ptr<const luciole::FileIconImage> shownImage = snapshot.image;
+  if (video && snapshot.media) {
+    const auto frame = snapshot.media->frame();
+    if (frame && frame->width > 0 && frame->height > 0
+        && frame->rgba.size() == static_cast<std::size_t>(frame->width) * frame->height * 4U) {
+      if (m_mediaFrameSerial != frame->serial || !m_mediaImage) {
+        m_mediaFrameSerial = frame->serial;
+        auto loaded = std::make_shared<LoadedImageFile>();
+        loaded->rgba = frame->rgba;
+        loaded->width = frame->width;
+        loaded->height = frame->height;
+        auto image = std::make_shared<luciole::FileIconImage>();
+        image->pixels = std::move(loaded);
+        image->ready = true;
+        image->sourceKey = "media:" + location;
+        image->revision = std::to_string(frame->serial);
+        m_mediaImage = std::move(image);
+      }
+      shownImage = m_mediaImage;
+    }
+  }
+  const auto* pixels = shownImage && shownImage->pixels ? &*shownImage->pixels : nullptr;
   if (pixels) {
     // The image box is the whole stage; FileIcon contains the picture in it and rounds the fitted rect.
     m_image->setIconSize(stage.width);
     m_image->setPreviewHeight(stage.height);
-    m_image->setPreparedImage(snapshot.image);
+    m_image->setPreparedImage(shownImage);
   } else {
     // Shrinks with a short stage, like the image and text page, instead of overflowing it.
     m_image->setIconSize(std::min(kFallbackIconSize, std::max(16.0F, stage.height)));
     m_image->setPreviewHeight(0);
     m_image->setPreparedImage(nullptr);
   }
-  const bool page = !pixels && !snapshot.text.empty();
+  const bool page = !pixels && !media && !snapshot.text.empty();
+  const bool expandable = page
+      || (m_quick && ((pixels && kind == luciole::PreviewKind::Pdf) || video));
+  if (m_mediaBar) {
+    m_mediaBar->setVisible(media);
+    m_mediaBar->setParticipatesInLayout(media);
+    if (media) {
+      const auto& state = snapshot.mediaState;
+      const bool ready = snapshot.media != nullptr && state.loaded && state.error.empty();
+      if (m_playPause) {
+        if (m_mediaPlaying != state.playing) {
+          m_mediaPlaying = state.playing;
+          m_playPause->setGlyph(state.playing ? "player-pause" : "player-play");
+          m_playPause->setTooltip(i18n::tr(state.playing ? "preview.media.pause" : "preview.media.play"));
+        }
+        m_playPause->setEnabled(ready);
+      }
+      m_mediaDuration = state.duration > 0.0 ? state.duration : 0.0;
+      if (m_mediaSlider && !m_scrubbing) {
+        // Programmatic syncs must not look like user drags to the slider callback.
+        m_updatingSlider = true;
+        m_mediaSlider->setRange(0.0, m_mediaDuration > 0.0 ? m_mediaDuration : 1.0);
+        m_mediaSlider->setValue(
+            m_mediaDuration > 0.0 ? std::clamp(state.position, 0.0, m_mediaDuration) : 0.0
+        );
+        m_updatingSlider = false;
+      }
+      if (m_mediaSlider) {
+        m_mediaSlider->setEnabled(ready && m_mediaDuration > 0.0);
+      }
+      if (m_mediaTime && !m_scrubbing) {
+        const double position = m_mediaDuration > 0.0 ? std::clamp(state.position, 0.0, m_mediaDuration) : 0.0;
+        m_mediaTime->setText(
+            std::format(
+                "{} / {}", mediaTimeText(position),
+                m_mediaDuration > 0.0 ? mediaTimeText(m_mediaDuration) : std::string("--:--")
+            )
+        );
+      }
+    }
+  }
   if (m_expandPreview) {
-    m_expandPreview->setVisible(page);
-    m_expandPreview->setParticipatesInLayout(page);
+    m_expandPreview->setVisible(expandable);
+    m_expandPreview->setParticipatesInLayout(expandable);
     if (m_expanded != expanded) {
       m_expanded = expanded;
       m_expandPreview->setGlyph(expanded ? "arrows-minimize" : "arrows-maximize");
@@ -369,5 +514,37 @@ void FilePreviewView::updateTextHighlights() {
   m_text->setText(markup, true);
 }
 
+void FilePreviewView::onMediaSliderChanged(double value) {
+  if (m_updatingSlider) {
+    return;
+  }
+  // Scrub locally while dragging; the seek is committed on release.
+  m_scrubbing = true;
+  if (m_mediaTime) {
+    m_mediaTime->setText(
+        std::format(
+            "{} / {}",
+            mediaTimeText(value),
+            m_mediaDuration > 0.0 ? mediaTimeText(m_mediaDuration) : std::string("--:--")
+        )
+    );
+  }
+}
+
+void FilePreviewView::onMediaSliderDragEnd() {
+  if (!m_scrubbing) {
+    return;
+  }
+  m_scrubbing = false;
+  if (m_seek && m_mediaSlider && m_mediaDuration > 0.0) {
+    m_seek(std::clamp(m_mediaSlider->value(), 0.0, m_mediaDuration));
+  }
+}
+
 bool FilePreviewView::showsImage() const { return m_stage->visible() && m_image->visible(); }
-void FilePreviewView::clear(Renderer& renderer) { m_image->releaseFile(renderer); }
+void FilePreviewView::clear(Renderer& renderer) {
+  m_image->releaseFile(renderer);
+  m_mediaImage.reset();
+  m_mediaFrameSerial = 0;
+  m_scrubbing = false;
+}

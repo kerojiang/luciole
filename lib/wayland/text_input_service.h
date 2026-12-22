@@ -29,6 +29,10 @@ public:
       wl_surface* keyboardFocusParentSurface = nullptr
   );
   void clearFocusedClient(TextInputClient* client);
+  // Offset added to the client's cursor rectangle when the active text-input surface is a popup
+  // whose keyboard focus lives on the parent surface (compositor interprets the rectangle in the
+  // parent surface's coordinate space).
+  void setCursorRectangleOffset(std::int32_t x, std::int32_t y);
   // Only inside an edit callback: the caller forwards that edit to a different client on this surface.
   bool transferFocusedClient(wl_surface* surface, TextInputClient* from, TextInputClient* to);
   void notifyClientStateChanged(TextInputClient* client, TextInputChangeCause cause);
@@ -75,6 +79,8 @@ private:
   wl_surface* m_activeSurface = nullptr;
   TextInputClient* m_activeClient = nullptr;
   bool m_activeAcceptsKeyboardFocusActivation = false;
+  std::int32_t m_cursorOffsetX = 0;
+  std::int32_t m_cursorOffsetY = 0;
   TextInputEdit m_pendingEdit;
   std::uint32_t m_commitSerial = 0;
   // Last state committed since the most recent enable or enter; deduplicates commits.

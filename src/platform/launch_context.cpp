@@ -26,6 +26,9 @@ luciole::GioPtr<GAppLaunchContext> luciole::launchContext(const std::string& act
   // Never forward a startup token inherited from an earlier application launch.
   g_app_launch_context_unsetenv(context.get(), "XDG_ACTIVATION_TOKEN");
   g_app_launch_context_unsetenv(context.get(), "DESKTOP_STARTUP_ID");
+  // When the file manager was started from an Electron-based tool, Electron binaries launched as documents
+  // (editors, readers) would run as plain Node and fail on the file instead of opening a window.
+  g_app_launch_context_unsetenv(context.get(), "ELECTRON_RUN_AS_NODE");
   if (!activationToken.empty()) {
     g_app_launch_context_setenv(context.get(), "XDG_ACTIVATION_TOKEN", activationToken.c_str());
     g_object_set_data_full(

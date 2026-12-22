@@ -2,6 +2,7 @@
 
 #include "fs/folder_totals.h"
 #include "model/directory_options.h"
+#include "thumbnails/media_player.h"
 #include "thumbnails/preview_highlight.h"
 #include "thumbnails/preview_metadata.h"
 #include "thumbnails/thumbnail_service.h"
@@ -15,6 +16,9 @@ namespace luciole {
     std::shared_ptr<const std::vector<PreviewHighlightSpan>> highlights;
     std::shared_ptr<const FileIconImage> image;
     bool imageUpgradeFailed = false;
+    // Media playback: audio and video preview in place through libmpv instead of opening an external player.
+    std::shared_ptr<MediaPlayer> media;
+    MediaState mediaState;
     MetadataFields metadata;
     FolderTotalsSnapshot totals;
   };
@@ -25,11 +29,19 @@ namespace luciole {
   public:
     explicit PreviewService(ThumbnailService& thumbnails);
     ~PreviewService();
-    void show(std::optional<DirectoryEntry> entry, int pixels, std::shared_ptr<const FileIconImage> prepared = {});
+    // `mediaAutoplay` starts audio/video playback (quick preview); `mediaSide` bounds rendered video frames in pixels.
+    void show(
+        std::optional<DirectoryEntry> entry, int pixels, std::shared_ptr<const FileIconImage> prepared = {},
+        bool mediaAutoplay = false, int mediaSide = 0
+    );
+    void toggleMediaPlayback();
+    void seekMedia(double seconds);
     void clear();
     void thumbnailsChanged();
     void setFolderTotals(bool enabled);
     void setChangedCallback(std::function<void()> callback);
+    // Called on the main thread whenever a new video frame is ready: repaint without relayout.
+    void setFrameCallback(std::function<void()> callback);
     // Counts the shown folder again under the new limit.
     void setFolderSizeLimit(std::size_t items);
     // Formats the shown entry's dates again under the new clock.

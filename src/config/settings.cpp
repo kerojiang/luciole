@@ -51,7 +51,8 @@ namespace {
        {luciole::ArchiveFormat::TarBzip2, "tar_bzip2"},
        {luciole::ArchiveFormat::TarZstd, "tar_zstd"},
        {luciole::ArchiveFormat::TarXz, "tar_xz"},
-       {luciole::ArchiveFormat::SevenZip, "seven_zip"}}
+       {luciole::ArchiveFormat::SevenZip, "seven_zip"},
+       {luciole::ArchiveFormat::Rar, "rar"}}
   );
   constexpr auto kArchiveCompressionLevels = std::to_array<Named<luciole::ArchiveCompressionLevel>>(
       {{luciole::ArchiveCompressionLevel::Fast, "fast"},
@@ -752,6 +753,9 @@ namespace {
             unknownSetting(value, std::format("browser.{}", name.str()));
           }
         }
+      } else if (key == "ai") {
+        // The [ai] and [ai.safety] tables belong to the AI script assistant (AiConfigService), which parses
+        // them itself; accept the key here so config.toml loads without an unknown-setting warning.
       } else {
         unknownSetting(node, std::string(key.str()));
       }

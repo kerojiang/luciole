@@ -11,7 +11,9 @@
 #include <exception>
 #include <filesystem>
 #include <map>
+#include <optional>
 #include <string>
+#include <string_view>
 #include <sys/stat.h>
 #include <utility>
 #include <vector>
@@ -104,6 +106,15 @@ namespace luciole::archive_work {
   std::string safePath(const std::string& name, const Work& work);
   std::string linkTarget(const std::string& path, const std::string& target, const Work& work);
   void validateLinks(const std::map<std::string, std::string>& links, Work& work);
+  // Reads the "NN%" progress tokens that external archive tools (RAR, 7-Zip) redraw in place,
+  // each followed by backspaces or a carriage return. Returns the last percentage in the chunk.
+  class PercentScanner {
+  public:
+    std::optional<unsigned> feed(std::string_view chunk);
+
+  private:
+    std::string m_tail;
+  };
   std::string leaf(const std::string& path);
   std::string parentName(const std::string& path);
   std::string native(const Location& location);

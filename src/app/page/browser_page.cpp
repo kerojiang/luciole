@@ -140,6 +140,13 @@ BrowserPage::BrowserPage(
       m_popupSurface->requestLayout();
     }
   });
+  // A new video frame means a fresh texture: relayout so the preview stage picks up the frame pixels.
+  m_preview.setFrameCallback([this] {
+    m_surface->requestLayout();
+    if (m_popupSurface) {
+      m_popupSurface->requestLayout();
+    }
+  });
   m_thumbnailClearing = m_thumbnails.clearing();
   m_thumbnailError = m_thumbnails.error();
   m_browser.setCaptureViewport([this] {
@@ -269,6 +276,7 @@ BrowserPage::~BrowserPage() {
   m_miller.setFileActivatedCallback({});
   m_browser.setFileActivatedCallback({});
   m_launcher.setChangedCallback({});
+  m_preview.setFrameCallback({});
   m_preview.setChangedCallback({});
   m_preview.clear();
   m_renameController.cancelFileRename(false);
@@ -2557,10 +2565,11 @@ void BrowserPage::applySettings(const luciole::BrowserSettings& settings, bool f
 }
 
 void BrowserPage::showToolbarButtons() {
-  for (const auto& [node, show] : std::array<std::pair<Node*, bool>, 4>{
+  for (const auto& [node, show] : std::array<std::pair<Node*, bool>, 5>{
            {{m_up, m_savedSettings.showParentButton},
             {m_newFolderButton, choosing() || m_savedSettings.showNewFolderButton},
             {m_sortButton, m_savedSettings.showSortButton},
+            {m_aiButton, !choosing() && aiEnabled()},
             {m_viewSwitch, m_savedSettings.showViewSwitch}}
        }) {
     node->setVisible(show);
@@ -3467,6 +3476,16 @@ std::unique_ptr<Flex> BrowserPage::buildToolbar() {
            .tooltip = i18n::tr("view.sort.title"),
            .onClick = [this] { m_menuController.openSortMenu(sceneRect(*m_sortButton)); }}
       ),
+      ui::button(
+          {.out = &m_aiButton,
+           .glyph = "sparkles",
+           .glyphSize = Style::baseGlyphSize,
+           .variant = ButtonVariant::Ghost,
+           .tooltip = i18n::tr("ai.dialog.title"),
+           .visible = aiEnabled(),
+           .participatesInLayout = aiEnabled(),
+           .onClick = [this] { openAiPanel({}); }}
+      ),
       ui::segmented(
           {.out = &m_viewSwitch,
            .options =
@@ -3648,6 +3667,7 @@ void BrowserPage::closePopup() {
   m_activePopup.close();
   m_popupDispatcher.setSceneRoot(nullptr);
   m_popupDispatcher.setTextInputContext(nullptr, nullptr);
+  m_textInput.setCursorRectangleOffset(0, 0);
   if (m_popupSurface != nullptr) {
     m_popupSurface->setSceneRoot(nullptr);
   }
@@ -3735,6 +3755,20 @@ const luciole::BrowserSettings& BrowserPage::settings() const { return m_savedSe
 bool BrowserPage::hasOtherPane() const { return m_hasOther && m_hasOther(); }
 
 bool BrowserPage::choosing() const { return static_cast<bool>(m_chooser.open); }
+
+bool BrowserPage::aiEnabled() const { return m_aiController.enabled(); }
+
+luciole::ai::AiConfig BrowserPage::aiConfig() const { return m_aiController.config(); }
+
+bool BrowserPage::saveAiConfig(const luciole::ai::AiConfig& config, std::string& error) {
+  return m_aiController.saveConfig(config, error);
+}
+
+void BrowserPage::openAiPanel(std::string instruction) { m_aiController.open(instruction); }
+
+bool BrowserPage::smbShareAvailable() const { return m_smbShareController.available(); }
+
+void BrowserPage::openSmbShare(std::string folder) { m_smbShareController.open(folder); }
 
 void BrowserPage::setChooser(ChooserHooks hooks) {
   m_chooser = std::move(hooks);
@@ -3963,6 +3997,10 @@ void BrowserPage::openPopup(
       // Retry the requested anchor once after receiving that configure.
       m_dialogPosition.reset();
     }
+    // Popup configure reports the popup position relative to the parent surface. The
+    // compositor interprets text-input cursor rectangles in the keyboard-focus surface's
+    // space, so re-commit with the new popup-to-parent offset.
+    m_textInput.setCursorRectangleOffset(m_popupSurface->configuredX(), m_popupSurface->configuredY());
     m_popupSurface->requestLayout();
   });
   config.serial = m_popupSerial != 0 ? m_popupSerial : m_connection.lastInputSerial();
@@ -3972,6 +4010,8 @@ void BrowserPage::openPopup(
       )) {
     closePopup();
   } else {
+    // The initial roundtrip processed xdg_popup.configure, so the popup-to-parent offset is known.
+    m_textInput.setCursorRectangleOffset(m_popupSurface->configuredX(), m_popupSurface->configuredY());
     m_popupDispatcher.setTextInputContext(m_popupSurface->wlSurface(), &m_textInput, true, m_surface->wlSurface());
   }
 }

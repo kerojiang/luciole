@@ -2,6 +2,7 @@
 
 #include "app/operation_hub.h"
 #include "app/page/active_popup.h"
+#include "app/page/dialog_dropdown.h"
 #include "app/page/drag_drop_controller.h"
 #include "app/page/page_context.h"
 #include "browser/browser_controller.h"
@@ -351,7 +352,7 @@ void ArchiveController::openDialog(
       compress, name, luciole::locationEditText(compress || batch ? base : destination(source)),
       [this, sources = std::move(sources), selected = std::move(selected), base, compress](
           const std::string& name, const std::string& path, luciole::ArchiveFormat format,
-          luciole::ArchiveCompressionLevel level, const std::string& password
+          luciole::ArchiveCompressionLevel level, const std::string& password, const std::string& volume
       ) -> std::string {
         if (path.empty()) {
           return i18n::tr("archive.destination.missing");
@@ -373,7 +374,7 @@ void ArchiveController::openDialog(
         }
         const bool started = compress
             ? m_page.jobs().create<luciole::ArchiveService>()->service<luciole::ArchiveService>().compress(
-                  sources, destination, format, level, password
+                  sources, destination, format, level, password, volume
               )
             : sources.size() > 1
             ? m_page.jobs().create<luciole::ArchiveService>()->service<luciole::ArchiveService>().extractMany(
@@ -404,6 +405,7 @@ void ArchiveController::openDialog(
       m_page.settings().archiveCompressionLevel
   );
   auto* dialog = root.get();
+  root->setPopupContext(&m_page.dialogDropdown());
   m_page.showDialog(std::move(root), DialogWidth::Medium);
   if (m_page.popupSurface()) {
     m_page.popupDispatcher().setFocus(dialog->focusArea());

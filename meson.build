@@ -47,6 +47,7 @@ if not cpp.has_header('stb/stb_image_resize2.h')
   error('system stb/stb_image_resize2.h is required')
 endif
 tomlplusplus = dependency('tomlplusplus', version: '>=3.4')
+mpv = dependency('mpv')
 xkbcommon = dependency('xkbcommon')
 
 if cpp.get_define('_LIBCPP_VERSION', prefix: '#include <version>') != ''
@@ -170,6 +171,7 @@ fs_lib = static_library('luciole-fs',
     'src/fs/systemd_mounts.cpp',
     'src/fs/system_mount_monitor.cpp',
     'src/fs/network_listing.cpp',
+    'src/fs/network_probe.cpp',
     'src/fs/ws_discovery.cpp',
     'src/fs/ws_discovery_metadata.cpp',
     'src/fs/ws_discovery_protocol.cpp',
@@ -179,6 +181,7 @@ fs_lib = static_library('luciole-fs',
     'src/fs/storage_kind.cpp',
     'src/fs/recursive_search.cpp',
     'src/fs/recent_files.cpp',
+    'src/fs/smb_shares.cpp',
     'src/fs/trash_info.cpp',
     'src/fs/trash_availability.cpp',
     'src/fs/xdg_dirs.cpp',
@@ -206,6 +209,23 @@ config_lib = static_library('luciole-config',
 )
 config_dep = declare_dependency(link_with: config_lib, include_directories: src_inc,
   dependencies: [model_dep, fs_dep, xkbcommon, noctalia_ui_dep],
+)
+
+ai_lib = static_library('luciole-ai',
+  files(
+    'src/ai/ai_chat.cpp',
+    'src/ai/ai_client.cpp',
+    'src/ai/ai_config.cpp',
+    'src/ai/ai_executor.cpp',
+    'src/ai/ai_prompt.cpp',
+    'src/ai/ai_safety_checker.cpp',
+    'src/ai/ai_script_parser.cpp',
+  ),
+  include_directories: src_inc,
+  dependencies: [config_dep, gio, curl, dependency('nlohmann_json'), dependency('threads'), noctalia_ui_dep],
+)
+ai_dep = declare_dependency(link_with: ai_lib, include_directories: src_inc,
+  dependencies: [config_dep, gio, curl, dependency('nlohmann_json'), dependency('threads'), noctalia_ui_dep],
 )
 
 browser_lib = static_library('luciole-browser',
@@ -250,6 +270,7 @@ operations_lib = static_library('luciole-operations',
     'src/operations/archive_reader.cpp',
     'src/operations/archive_support.cpp',
     'src/operations/archive_writer.cpp',
+    'src/operations/archive_volume.cpp',
     'src/operations/batch_rename_service.cpp',
     'src/operations/create_service.cpp',
     'src/operations/create_receipt.cpp',
@@ -323,8 +344,10 @@ system_dep = declare_dependency(link_with: system_lib, include_directories: src_
 
 thumbnails_lib = static_library('luciole-thumbnails',
   files(
+    'src/thumbnails/document_preview.cpp',
     'src/thumbnails/file_icon_cache.cpp',
     'src/thumbnails/installed_thumbnailers.cpp',
+    'src/thumbnails/media_player.cpp',
     'src/thumbnails/preview_highlight.cpp',
     'src/thumbnails/preview_service.cpp',
     'src/thumbnails/preview_metadata.cpp',
@@ -339,10 +362,10 @@ thumbnails_lib = static_library('luciole-thumbnails',
     'src/thumbnails/thumbnail_worker.cpp',
   ),
   include_directories: src_inc,
-  dependencies: [model_dep, fs_dep, imaging_dep, system_dep, noctalia_ui_dep, libpng, dependency('nlohmann_json')],
+  dependencies: [model_dep, fs_dep, imaging_dep, system_dep, noctalia_ui_dep, libpng, libarchive, xml, mpv, dependency('nlohmann_json')],
 )
 thumbnails_dep = declare_dependency(link_with: thumbnails_lib, include_directories: src_inc,
-  dependencies: [model_dep, fs_dep, imaging_dep, noctalia_ui_dep],
+  dependencies: [model_dep, fs_dep, imaging_dep, noctalia_ui_dep, mpv],
 )
 
 wayland_client = dependency('wayland-client')
@@ -368,6 +391,7 @@ platform_lib = static_library('luciole-platform',
     'src/platform/launch_activation.cpp',
     'src/platform/launch_context.cpp',
     'src/platform/program_launcher.cpp',
+    'src/platform/smb_share.cpp',
     'src/platform/terminal_launcher.cpp',
     'src/platform/terminal_command.cpp',
   ),
@@ -411,20 +435,23 @@ ui_lib = static_library('luciole-ui',
     'src/ui/controls/recursive_permission_editor.cpp',
     'src/ui/controls/selection_contour.cpp',
     'src/ui/controls/tooltip_presenter.cpp',
+    'src/ui/dialogs/ai_markdown.cpp',
+    'src/ui/dialogs/ai_panel_dialog.cpp',
     'src/ui/dialogs/archive_dialog.cpp',
     'src/ui/dialogs/batch_rename_dialog.cpp',
     'src/ui/dialogs/dialog_chrome.cpp',
     'src/ui/dialogs/link_dialog.cpp',
     'src/ui/dialogs/name_dialog.cpp',
     'src/ui/dialogs/mount_dialog.cpp',
+    'src/ui/dialogs/smb_share_dialog.cpp',
     'src/ui/dialogs/settings_dialog.cpp',
     'src/ui/palette_file.cpp',
   ),
   include_directories: src_inc,
-  dependencies: [model_dep, browser_dep, config_dep, operations_dep, thumbnails_dep, noctalia_ui_dep, tomlplusplus],
+  dependencies: [model_dep, browser_dep, config_dep, operations_dep, thumbnails_dep, ai_dep, platform_dep, noctalia_ui_dep, tomlplusplus],
 )
 ui_dep = declare_dependency(link_with: ui_lib, include_directories: src_inc,
-  dependencies: [model_dep, browser_dep, config_dep, operations_dep, thumbnails_dep, noctalia_ui_dep],
+  dependencies: [model_dep, browser_dep, config_dep, operations_dep, thumbnails_dep, ai_dep, platform_dep, noctalia_ui_dep],
 )
 
 app_jobs_lib = static_library('luciole-app-jobs',
@@ -447,6 +474,7 @@ app = executable('luciole',
     'src/app/main_loop.cpp',
     'src/app/page/about_controller.cpp',
     'src/app/page/active_popup.cpp',
+    'src/app/page/ai_controller.cpp',
     'src/app/page/application_chooser_controller.cpp',
     'src/app/page/archive_controller.cpp',
     'src/app/page/batch_rename_controller.cpp',
@@ -466,6 +494,7 @@ app = executable('luciole',
     'src/app/page/preview_controller.cpp',
     'src/app/page/properties_controller.cpp',
     'src/app/page/rename_controller.cpp',
+    'src/app/page/smb_share_controller.cpp',
     'src/app/page/settings_controller.cpp',
     'src/app/page/shortcuts_controller.cpp',
     'src/app/page/sidebar_controller.cpp',
@@ -487,7 +516,7 @@ app = executable('luciole',
   app_icon,
   include_directories: include_directories('src', '.'),
   dependencies: [app_jobs_dep, ui_dep, clipboard_dep, platform_dep, imaging_dep, system_dep, event_loop_dep, browser_dep,
-    config_dep, operations_dep, thumbnails_dep, noctalia_ui_dep, wayland_client, dependency('threads')],
+    config_dep, operations_dep, thumbnails_dep, ai_dep, noctalia_ui_dep, wayland_client, dependency('threads')],
   install: true,
 )
 

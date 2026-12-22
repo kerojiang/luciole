@@ -7,8 +7,10 @@
 #include "ui/controls/input.h"
 #include "ui/controls/select.h"
 #include "ui/controls/side_list_metrics.h"
+#include "ui/controls/label.h"
 #include "ui/controls/slider.h"
 #include "ui/controls/stepper.h"
+#include "ui/controls/toggle.h"
 #include "ui/dialogs/dialog_chrome.h"
 #include "util/string_utils.h"
 
@@ -120,13 +122,42 @@ namespace {
     }
     return KeyChord{chord->sym, chord->modifiers};
   }
+  std::vector<std::string> splitAiList(std::string_view text) {
+    std::vector<std::string> values;
+    std::size_t start = 0;
+    while (start <= text.size()) {
+      const std::size_t comma = text.find(',', start);
+      const std::size_t end = comma == std::string_view::npos ? text.size() : comma;
+      auto value = StringUtils::trim(text.substr(start, end - start));
+      if (!value.empty()) {
+        values.push_back(std::move(value));
+      }
+      if (comma == std::string_view::npos) {
+        break;
+      }
+      start = comma + 1;
+    }
+    return values;
+  }
+  std::string joinAiList(const std::vector<std::string>& values) {
+    std::string out;
+    for (const auto& value : values) {
+      if (!out.empty()) {
+        out += ", ";
+      }
+      out += value;
+    }
+    return out;
+  }
 } // namespace
 
 SettingsDialog::SettingsDialog(
     std::function<void(luciole::OverrideEdit)> change, std::function<void()> reset, std::function<void()> close,
-    std::function<void()> clearThumbnails, bool compositorSupportsSSD
+    std::function<void()> clearThumbnails, bool compositorSupportsSSD, luciole::ai::AiConfig aiConfig,
+    std::function<bool(const luciole::ai::AiConfig&, std::string&)> saveAi
 )
-    : m_change(std::move(change)), m_resetAll(std::move(reset)) {
+    : m_change(std::move(change)), m_resetAll(std::move(reset)), m_saveAi(std::move(saveAi)),
+      m_ai(std::move(aiConfig)) {
   setDirection(FlexDirection::Vertical);
   setAlign(FlexAlign::Stretch);
   luciole::applyDialogStyle(*this);
@@ -242,6 +273,7 @@ SettingsDialog::SettingsDialog(
   addFilePickerPage();
   section(i18n::tr("settings.section.keybinds"), "keyboard");
   addKeybinds();
+  addAiPage();
   selectPage(0);
 }
 
@@ -897,6 +929,177 @@ void SettingsDialog::addKeybinds() {
   m_rows[P::Keybinds.id()] = [this] { syncKeybinds(); };
   selectKeybindScope(0);
   syncKeybinds();
+}
+
+void SettingsDialog::addAiPage() {
+  section(i18n::tr("settings.section.ai"), "sparkles");
+  card(i18n::tr("settings.ai.card.connection"));
+  addAiToggle(
+      i18n::tr("settings.ai.enabled.label"), i18n::tr("settings.ai.enabled.hint"),
+      [](const luciole::ai::AiConfig& config) { return config.enabled; },
+      [](luciole::ai::AiConfig& config, bool value) { config.enabled = value; }
+  );
+
+  {
+    auto control = std::make_unique<Select>();
+    auto* select = control.get();
+    select->setOptions({i18n::tr("settings.ai.provider.openai-compatible")});
+    select->setMinWidth(180.0F);
+    select->setMaxWidth(180.0F);
+    select->setFontSize(Style::fontSizeCaption);
+    select->setSelectedIndexSilently(0);
+    select->setOnSelectionChanged([this](std::size_t, std::string_view) {
+      updateAi([](luciole::ai::AiConfig& config) { config.provider = "openai-compatible"; });
+    });
+    addAiRow(i18n::tr("settings.ai.provider.label"), i18n::tr("settings.ai.provider.hint"), std::move(control));
+    m_aiRows.push_back([select] { select->setSelectedIndexSilently(0); });
+  }
+
+  addAiInput(
+      i18n::tr("settings.ai.base-url.label"), i18n::tr("settings.ai.base-url.hint"),
+      i18n::tr("settings.ai.base-url.placeholder"), false,
+      [](const luciole::ai::AiConfig& config) { return config.baseUrl; },
+      [](luciole::ai::AiConfig& config, const std::string& value) { config.baseUrl = value; }
+  );
+  addAiInput(
+      i18n::tr("settings.ai.api-key.label"), i18n::tr("settings.ai.api-key.hint"),
+      i18n::tr("settings.ai.api-key.placeholder"), true,
+      [](const luciole::ai::AiConfig& config) { return config.apiKey; },
+      [](luciole::ai::AiConfig& config, const std::string& value) { config.apiKey = value; }
+  );
+  addAiInput(
+      i18n::tr("settings.ai.model.label"), i18n::tr("settings.ai.model.hint"),
+      i18n::tr("settings.ai.model.placeholder"), false,
+      [](const luciole::ai::AiConfig& config) { return config.model; },
+      [](luciole::ai::AiConfig& config, const std::string& value) { config.model = value; }
+  );
+
+  {
+    auto control = std::make_unique<Stepper>();
+    auto* stepper = control.get();
+    stepper->setMinWidth(180.0F);
+    stepper->setMaxWidth(180.0F);
+    stepper->setRange(1, 3600);
+    stepper->setStep(5);
+    stepper->setValueSuffix("s");
+    stepper->setOnValueCommitted([this](int value) {
+      updateAi([value](luciole::ai::AiConfig& config) { config.timeoutSeconds = value; });
+    });
+    addAiRow(i18n::tr("settings.ai.timeout.label"), i18n::tr("settings.ai.timeout.hint"), std::move(control));
+    m_aiRows.push_back([stepper, this] {
+      if (stepper->value() != m_ai.timeoutSeconds || !stepper->valueField()->inputArea()->focused()) {
+        stepper->setValue(m_ai.timeoutSeconds);
+      }
+    });
+  }
+
+  card(i18n::tr("settings.ai.card.safety"));
+  addAiToggle(
+      i18n::tr("settings.ai.require-confirmation.label"), i18n::tr("settings.ai.require-confirmation.hint"),
+      [](const luciole::ai::AiConfig& config) { return config.requireConfirmation; },
+      [](luciole::ai::AiConfig& config, bool value) { config.requireConfirmation = value; }
+  );
+  addAiInput(
+      i18n::tr("settings.ai.forbidden-commands.label"), i18n::tr("settings.ai.forbidden-commands.hint"),
+      i18n::tr("settings.ai.forbidden-commands.placeholder"), false,
+      [](const luciole::ai::AiConfig& config) { return joinAiList(config.forbiddenCommands); },
+      [](luciole::ai::AiConfig& config, const std::string& value) { config.forbiddenCommands = splitAiList(value); }
+  );
+  syncAi();
+}
+
+void SettingsDialog::addAiRow(const std::string& title, const std::string& subtitle, std::unique_ptr<Node> control) {
+  auto row = ui::row(
+      {.align = FlexAlign::Center,
+       .gap = 8.0F,
+       .paddingV = kRowPaddingV,
+       .minHeight = subtitle.empty() ? 0.0F : Style::controlHeight},
+      rowCopy(title, subtitle), std::move(control)
+  );
+  addSearchRow(row.get(), title, subtitle);
+  m_section->addChild(std::move(row));
+}
+
+void SettingsDialog::addAiInput(
+    const std::string& title, const std::string& subtitle, const std::string& placeholder, bool password,
+    std::function<std::string(const luciole::ai::AiConfig&)> getter,
+    std::function<void(luciole::ai::AiConfig&, const std::string&)> setter
+) {
+  auto control = std::make_unique<Input>();
+  auto* input = control.get();
+  input->setMinLayoutWidth(220.0F);
+  input->setSize(220.0F, Style::controlHeight);
+  if (!placeholder.empty()) {
+    input->setPlaceholder(placeholder);
+  }
+  if (password) {
+    input->setPasswordMode(true);
+  }
+  const auto commit = [this, input, getter, setter] {
+    const auto value = input->value();
+    if (value == getter(m_ai)) {
+      return;
+    }
+    updateAi([&setter, &value](luciole::ai::AiConfig& config) { setter(config, value); });
+  };
+  input->setOnSubmit([commit](const std::string&) { commit(); });
+  input->setOnFocusLoss(commit);
+  addAiRow(title, subtitle, std::move(control));
+  m_aiRows.push_back([this, input, getter] {
+    if (!input->inputArea()->focused()) {
+      input->setValue(getter(m_ai));
+    }
+  });
+}
+
+void SettingsDialog::addAiToggle(
+    const std::string& title, const std::string& subtitle, std::function<bool(const luciole::ai::AiConfig&)> getter,
+    std::function<void(luciole::ai::AiConfig&, bool)> setter
+) {
+  Toggle* control = nullptr;
+  auto row = ui::row(
+      {.justify = FlexJustify::End, .width = 180.0F},
+      ui::toggle(
+          {.out = &control,
+           .onChange = [this, setter](bool value) {
+             updateAi([&setter, value](luciole::ai::AiConfig& config) { setter(config, value); });
+           }}
+      )
+  );
+  addAiRow(title, subtitle, std::move(row));
+  m_aiRows.push_back([this, control, getter] { control->setCheckedImmediate(getter(m_ai)); });
+}
+
+void SettingsDialog::updateAi(std::function<void(luciole::ai::AiConfig&)> mutate) {
+  luciole::ai::AiConfig next = m_ai;
+  mutate(next);
+  next.timeoutSeconds = std::clamp(next.timeoutSeconds, 1, 3600);
+  std::string problem;
+  if (next.baseUrl.empty()) {
+    problem = i18n::tr("settings.ai.error.base-url");
+  } else if (next.model.empty()) {
+    problem = i18n::tr("settings.ai.error.model");
+  }
+  std::string error;
+  if (problem.empty() && m_saveAi && !m_saveAi(next, error)) {
+    problem = i18n::tr("settings.ai.error.save", "detail", error);
+  }
+  if (!problem.empty()) {
+    setStatus(problem, true);
+    syncAi();
+    return;
+  }
+  m_ai = next;
+  m_pendingStatus.clear();
+  m_pendingStatusError = false;
+  setStatus(i18n::tr("settings.ai.saved"), false);
+  syncAi();
+}
+
+void SettingsDialog::syncAi() {
+  for (const auto& show : m_aiRows) {
+    show();
+  }
 }
 
 void SettingsDialog::syncKeybinds() {

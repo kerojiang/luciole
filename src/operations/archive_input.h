@@ -17,17 +17,22 @@ namespace luciole::archive_work {
     const std::string& fingerprint() const { return m_fingerprint; }
     // All captured input paths, including every numbered ZIP part; no further I/O.
     std::vector<std::filesystem::path> sourcePaths() const;
-    bool split() const { return !m_prefix.empty(); }
+    bool split() const { return m_kind == Kind::SplitZip; }
+    // RAR volumes (name.part1.rar, name.part2.rar, ...) are concatenated into one stream.
+    bool rarVolumes() const { return m_kind == Kind::RarVolumes; }
 
   private:
+    enum class Kind { Single, SplitZip, RarVolumes };
     struct Part {
       std::string name, original;
       Fd fd;
       std::uint64_t start, size;
     };
     std::vector<std::string> discover() const;
+    std::vector<std::string> discoverRarVolumes() const;
     Work& m_work;
     std::string m_parentPath, m_prefix, m_fingerprint;
+    Kind m_kind = Kind::Single;
     Fd m_parent;
     struct stat m_parentIdentity;
     std::vector<Part> m_parts;

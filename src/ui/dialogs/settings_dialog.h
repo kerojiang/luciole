@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ai/ai_types.h"
 #include "config/settings.h"
 #include "ui/controls/flex.h"
 
@@ -18,7 +19,8 @@ class SettingsDialog final : public Flex {
 public:
   SettingsDialog(
       std::function<void(luciole::OverrideEdit)> change, std::function<void()> reset, std::function<void()> close,
-      std::function<void()> clearThumbnails, bool compositorSupportsSSD
+      std::function<void()> clearThumbnails, bool compositorSupportsSSD, luciole::ai::AiConfig aiConfig,
+      std::function<bool(const luciole::ai::AiConfig&, std::string&)> saveAi
   );
   void sync(
       const luciole::BrowserSettings& settings, const luciole::BrowserSettings& inherited, bool busy,
@@ -49,6 +51,19 @@ private:
   void addListColumnsPage();
   void addFilePickerPage();
   void addKeybinds();
+  void addAiPage();
+  void addAiRow(const std::string& title, const std::string& subtitle, std::unique_ptr<Node> control);
+  void addAiInput(
+      const std::string& title, const std::string& subtitle, const std::string& placeholder, bool password,
+      std::function<std::string(const luciole::ai::AiConfig&)> getter,
+      std::function<void(luciole::ai::AiConfig&, const std::string&)> setter
+  );
+  void addAiToggle(
+      const std::string& title, const std::string& subtitle, std::function<bool(const luciole::ai::AiConfig&)> getter,
+      std::function<void(luciole::ai::AiConfig&, bool)> setter
+  );
+  void updateAi(std::function<void(luciole::ai::AiConfig&)> mutate);
+  void syncAi();
   void syncKeybinds();
   void selectKeybindScope(std::size_t selected);
   void addBool(luciole::PreferenceKey<bool> key, const std::string& title, const std::string& subtitle = {});
@@ -79,6 +94,9 @@ private:
   void disarmReset();
   std::function<void(luciole::OverrideEdit)> m_change;
   std::function<void()> m_resetAll;
+  std::function<bool(const luciole::ai::AiConfig&, std::string&)> m_saveAi;
+  luciole::ai::AiConfig m_ai;
+  std::vector<std::function<void()>> m_aiRows;
   luciole::BrowserSettings m_current;
   luciole::BrowserSettings m_inherited;
   Label* m_title = nullptr;

@@ -6,6 +6,7 @@
 #include "ui/controls/label.h"
 #include "ui/controls/scroll_view.h"
 #include "ui/controls/segmented.h"
+#include "ui/controls/select.h"
 #include "ui/dialogs/dialog_chrome.h"
 
 #include <algorithm>
@@ -15,7 +16,7 @@ ArchiveDialog::ArchiveDialog(
     bool compress, std::string name, std::string destination,
     std::function<std::string(
         const std::string&, const std::string&, luciole::ArchiveFormat, luciole::ArchiveCompressionLevel,
-        const std::string&
+        const std::string&, const std::string&
     )>
         submit,
     std::function<void()> cancel, std::size_t archiveCount, luciole::ArchiveFormat format,
@@ -69,10 +70,13 @@ ArchiveDialog::ArchiveDialog(
                value += formats[index].suffix;
                m_name->setValue(value);
                showCompression(luciole::archiveCompressionLevelAvailable(formats[index].format));
+               showVolume(formats[index].format == luciole::ArchiveFormat::Rar);
+               showPasswordHint(formats[index].format);
                if (m_passwordSection) {
                  m_password->setValue("");
                  m_confirmation->setValue("");
-                 showPassword(formats[index].format == luciole::ArchiveFormat::Zip);
+                 showPassword(formats[index].format == luciole::ArchiveFormat::Zip
+                              || formats[index].format == luciole::ArchiveFormat::Rar);
                }
              }}
         )
@@ -96,6 +100,47 @@ ArchiveDialog::ArchiveDialog(
     );
     body->addChild(std::move(compressionSection));
     showCompression(m_format < formats.size() && luciole::archiveCompressionLevelAvailable(formats[m_format].format));
+    auto volumeSection =
+        ui::column({.out = &m_volumeSection, .align = FlexAlign::Stretch, .gap = Style::spaceSm});
+    volumeSection->addChild(ui::label({.text = i18n::tr("archive.dialog.volume-label")}));
+    auto volumeUnits = std::vector<std::string>{
+        std::string(luciole::archiveVolumeUnitLabel(luciole::ArchiveVolumeUnit::Kilobyte)),
+        std::string(luciole::archiveVolumeUnitLabel(luciole::ArchiveVolumeUnit::Megabyte)),
+        std::string(luciole::archiveVolumeUnitLabel(luciole::ArchiveVolumeUnit::Gigabyte)),
+    };
+    volumeSection->addChild(
+        ui::row(
+            {.align = FlexAlign::Center, .gap = Style::spaceSm},
+            ui::input(
+                {.out = &m_volume,
+                 .placeholder = "100",
+                 .flexGrow = 1.0F,
+                 .onChange = [this](const std::string& value) { filterVolumeDigits(value); },
+                 .onSubmit = [this](const std::string&) { this->submit(); }}
+            ),
+            ui::select(
+                {.out = &m_volumeUnit,
+                 .options = std::move(volumeUnits),
+                 .selectedIndex = static_cast<std::size_t>(luciole::ArchiveVolumeUnit::Megabyte),
+                 .width = 96.0F,
+                 .onSelectionChanged = [this](std::size_t index, std::string_view) {
+                   m_volumeUnitValue = static_cast<luciole::ArchiveVolumeUnit>(
+                       std::min<std::size_t>(index, static_cast<std::size_t>(luciole::ArchiveVolumeUnit::Gigabyte))
+                   );
+                 }}
+            )
+        )
+    );
+    volumeSection->addChild(
+        ui::label(
+            {.text = i18n::tr("archive.dialog.volume-hint"),
+             .fontSize = Style::fontSizeCaption,
+             .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+             .maxLines = 2}
+        )
+    );
+    body->addChild(std::move(volumeSection));
+    showVolume(m_format < formats.size() && formats[m_format].format == luciole::ArchiveFormat::Rar);
   }
   body->addChild(
       ui::label(
@@ -131,7 +176,8 @@ ArchiveDialog::ArchiveDialog(
                                  }}));
     section->addChild(
         ui::label(
-            {.text = i18n::tr("archive.password.encryption-hint"),
+            {.out = &m_passwordHint,
+             .text = i18n::tr("archive.password.encryption-hint"),
              .fontSize = Style::fontSizeCaption,
              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
              .maxLines = 2}
@@ -139,7 +185,10 @@ ArchiveDialog::ArchiveDialog(
     );
     body->addChild(std::move(section));
     const auto formats = luciole::archiveFormats();
-    showPassword(m_format < formats.size() && formats[m_format].format == luciole::ArchiveFormat::Zip);
+    showPassword(m_format < formats.size()
+                 && (formats[m_format].format == luciole::ArchiveFormat::Zip
+                     || formats[m_format].format == luciole::ArchiveFormat::Rar));
+    showPasswordHint(m_format < formats.size() ? formats[m_format].format : luciole::ArchiveFormat::Zip);
   }
   scroll->content()->addChild(std::move(body));
   addChild(std::move(scroll));
@@ -159,6 +208,21 @@ ArchiveDialog::ArchiveDialog(
       )
   );
 }
+void ArchiveDialog::filterVolumeDigits(const std::string& value) {
+  if (m_volume != nullptr) {
+    std::string digits;
+    digits.reserve(std::min<std::size_t>(value.size(), 9));
+    for (const char c : value) {
+      if (c >= '0' && c <= '9' && digits.size() < 9) {
+        digits.push_back(c);
+      }
+    }
+    if (digits != value) {
+      // setValue does not raise onChange, so this cannot recurse.
+      m_volume->setValue(digits);
+    }
+  }
+}
 void ArchiveDialog::submit() {
   if (m_passwordSection && m_passwordSection->visible()) {
     const auto& password = m_password->value();
@@ -171,10 +235,20 @@ void ArchiveDialog::submit() {
       return;
     }
   }
+  std::string volume;
+  if (m_volumeSection && m_volumeSection->visible()) {
+    auto spec = luciole::archiveVolumeSpec(m_volume->value(), m_volumeUnitValue);
+    if (!spec) {
+      m_error->setText(spec.error());
+      markLayoutDirty();
+      return;
+    }
+    volume = std::move(*spec);
+  }
   const auto error = m_submit(
       m_name ? m_name->value() : "", m_destination->value(),
       luciole::archiveFormats().empty() ? luciole::ArchiveFormat::Zip : luciole::archiveFormats()[m_format].format,
-      m_level, m_passwordSection && m_passwordSection->visible() ? m_password->value() : ""
+      m_level, m_passwordSection && m_passwordSection->visible() ? m_password->value() : "", volume
   );
   m_error->setText(error);
   if (error.empty() && m_passwordSection) {
@@ -192,6 +266,24 @@ void ArchiveDialog::showCompression(bool visible) {
   if (m_compressionSection) {
     m_compressionSection->setVisible(visible);
     m_compressionSection->setParticipatesInLayout(visible);
+    markLayoutDirty();
+  }
+}
+void ArchiveDialog::showVolume(bool visible) {
+  if (m_volumeSection) {
+    m_volumeSection->setVisible(visible);
+    m_volumeSection->setParticipatesInLayout(visible);
+    markLayoutDirty();
+  }
+}
+void ArchiveDialog::showPasswordHint(luciole::ArchiveFormat format) {
+  if (m_passwordHint) {
+    m_passwordHint->setText(
+        i18n::tr(
+            format == luciole::ArchiveFormat::Rar ? "archive.password.encryption-hint-rar"
+                                                  : "archive.password.encryption-hint"
+        )
+    );
     markLayoutDirty();
   }
 }

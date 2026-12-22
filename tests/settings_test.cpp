@@ -434,7 +434,7 @@ namespace {
     const auto restored = read(fixture.paths().overrides);
     TEST_CHECK(!restored.contains("archive_format") && !restored.contains("archive_compression_level"));
     for (const auto* line :
-         {"archive_format = 'rar'", "archive_format = 1", "archive_compression_level = 'ultra'",
+         {"archive_format = 'bzip2'", "archive_format = 1", "archive_compression_level = 'ultra'",
           "archive_compression_level = true"}) {
       fixture.write("config.toml", std::string("[browser]\n") + line + "\n");
       TEST_CHECK(!luciole::validateConfigFile(fixture.paths().base).empty());
@@ -1201,11 +1201,11 @@ namespace {
         && order[2] == ToolbarItem::Back
         && order[3] == ToolbarItem::Sidebar
         && order[4] == ToolbarItem::Forward
-        && order[11] == ToolbarItem::Operations
+        && order[12] == ToolbarItem::Operations
         && luciole::validToolbarOrder(order)
     );
     auto swapped = luciole::kDefaultToolbarOrder;
-    std::swap(swapped[0], swapped[11]);
+    std::swap(swapped[0], swapped[12]);
     TEST_CHECK(
         config.saveOverrides(std::array{luciole::OverrideEdit{Preference::ToolbarOrder, swapped}}) == State::Durable
     );

@@ -1,6 +1,7 @@
 #include "operations/archive_service.h"
 
 #include "fs/background_job.h"
+#include "fs/gio_ptr.h"
 #include "fs/native_listing.h"
 #include "fs/system_mounts.h"
 #include "i18n/i18n.h"
@@ -23,6 +24,32 @@ struct luciole::ArchiveLease {
   }
 };
 
+namespace {
+  // Uses Noctalia's built-in notification command so completion notices match the desktop's own UI.
+  void notifyNoctalia(const std::string& summary, const std::string& body) {
+    const luciole::GString program(g_find_program_in_path("noctalia"));
+    if (!program.get()) {
+      return;
+    }
+    std::vector<std::string> args{program.get(), "msg", "notification-show", summary, body};
+    std::vector<char*> raw;
+    raw.reserve(args.size() + 1);
+    for (auto& arg : args) {
+      raw.push_back(arg.data());
+    }
+    raw.push_back(nullptr);
+    GError* error = nullptr;
+    const auto flags = static_cast<GSpawnFlags>(
+        G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL
+    );
+    if (!g_spawn_async(nullptr, raw.data(), nullptr, flags, nullptr, nullptr, nullptr, &error)) {
+      if (error) {
+        g_error_free(error);
+      }
+    }
+  }
+} // namespace
+
 struct luciole::ArchiveService::State : std::enable_shared_from_this<State> {
   enum class Operation { Inspect, Compress, Extract, Open, Export };
   struct Request {
@@ -34,6 +61,7 @@ struct luciole::ArchiveService::State : std::enable_shared_from_this<State> {
     std::vector<std::string> selected;
     std::shared_ptr<const ArchiveCatalog> expected;
     std::shared_ptr<archive_work::Passwords> passwords;
+    std::string volume;
   };
   std::optional<Request> request;
   std::optional<ArchivePasswordRequest> password;
@@ -42,6 +70,7 @@ struct luciole::ArchiveService::State : std::enable_shared_from_this<State> {
   std::optional<transfer::WritebackOps> writeback;
   archive_work::Progress progress;
   ArchivePhase phase = ArchivePhase::Idle;
+  Operation lastOperation = Operation::Inspect;
   std::function<void()> changed;
   CancelToken cancel;
   std::shared_ptr<const ArchiveCatalog> catalog;
@@ -192,15 +221,23 @@ struct luciole::ArchiveService::State : std::enable_shared_from_this<State> {
         error = FileError{FileErrorKind::Exists, i18n::tr("archive.status.skipped")};
       }
     }
+    const bool succeeded = !error && !results.empty();
     std::vector<std::string> paths;
     if (!stage.empty()) {
       paths.push_back(std::exchange(stage, {}));
     }
     clean(std::move(paths));
     transferLifetime.reset();
+    if (succeeded && (lastOperation == Operation::Compress || lastOperation == Operation::Extract)) {
+      notifyNoctalia(
+          i18n::tr("archive.type.label"),
+          i18n::tr("archive.status.complete")
+      );
+    }
   }
   // Publishes a successful job's output on the main thread.
   void finish(Operation operation, const std::optional<Location>& destination, archive_work::Prepared prepared) {
+    lastOperation = operation;
     if (operation == Operation::Inspect) {
       prepared.catalog->sourceLease = sourceLease;
       catalog = std::move(prepared.catalog);
@@ -226,8 +263,12 @@ struct luciole::ArchiveService::State : std::enable_shared_from_this<State> {
     const std::filesystem::path target(*destination->nativePath());
     phase = ArchivePhase::Transferring;
     transferLifetime = shared_from_this();
+    std::vector<Location> publishSources{*prepared.output};
+    publishSources.insert(
+        publishSources.end(), prepared.extraOutputs.begin(), prepared.extraOutputs.end()
+    );
     if (!transfers.start(
-            {{*prepared.output}, Location::fromPath(target.parent_path().native()), TransferAction::Move, false}
+            {std::move(publishSources), Location::fromPath(target.parent_path().native()), TransferAction::Move, false}
         )) {
       error = FileError{FileErrorKind::Other, i18n::tr("archive.error.publish-start-failed")};
       clean({std::exchange(stage, {})});
@@ -240,7 +281,7 @@ struct luciole::ArchiveService::State : std::enable_shared_from_this<State> {
       ArchiveFormat format, ArchiveCompressionLevel level, std::vector<std::string> selected,
       std::shared_ptr<const ArchiveCatalog> known = nullptr,
       std::shared_ptr<archive_work::Passwords> passwords = nullptr, std::shared_ptr<const ArchiveLease> lease = {},
-      std::string expectedStamp = {}
+      std::string expectedStamp = {}, std::string volume = {}
   ) {
     if (phase != ArchivePhase::Idle || closing || sources.empty()) {
       return false;
@@ -278,7 +319,8 @@ struct luciole::ArchiveService::State : std::enable_shared_from_this<State> {
         level,
         std::move(selected),
         std::move(expected),
-        passwords ? std::move(passwords) : std::make_shared<archive_work::Passwords>()
+        passwords ? std::move(passwords) : std::make_shared<archive_work::Passwords>(),
+        std::move(volume)
     };
     launch();
     return true;
@@ -315,7 +357,8 @@ struct luciole::ArchiveService::State : std::enable_shared_from_this<State> {
           }
           if (task.operation == Operation::Compress) {
             return archive_work::compress(
-                task.sources, *task.destination, task.format, task.level, limits, token, *progress, *task.passwords
+                task.sources, *task.destination, task.format, task.level, limits, token, *progress, *task.passwords,
+                task.volume
             );
           }
           const auto mode = task.operation == Operation::Open ? archive_work::ExtractMode::Open
@@ -401,7 +444,7 @@ bool luciole::ArchiveService::inspect(Location source, std::shared_ptr<const Arc
 }
 bool luciole::ArchiveService::compress(
     std::vector<Location> sources, Location destination, ArchiveFormat format, ArchiveCompressionLevel level,
-    std::string password
+    std::string password, std::string volume
 ) {
   if (busy() || m_state->closing) {
     return false;
@@ -410,15 +453,14 @@ bool luciole::ArchiveService::compress(
   auto passwords = std::make_shared<archive_work::Passwords>();
   if (!password.empty()) {
     passwords->values.push_back(std::move(password));
-    if (archivePasswordProblem(passwords->values.back())
-        || format != ArchiveFormat::Zip
-        || !archiveEncryptionAvailable()) {
+    const bool encOk = format == ArchiveFormat::Zip || format == ArchiveFormat::Rar;
+    if (archivePasswordProblem(passwords->values.back()) || !encOk || !archiveEncryptionAvailable()) {
       return false;
     }
   }
   return m_state->start(
       State::Operation::Compress, std::move(sources), std::move(destination), format, level, {}, nullptr,
-      std::move(passwords)
+      std::move(passwords), nullptr, {}, std::move(volume)
   );
 }
 bool luciole::ArchiveService::extract(

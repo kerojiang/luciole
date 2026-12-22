@@ -10,6 +10,8 @@ namespace luciole::archive_work {
   inline constexpr std::array<std::string_view, 2> kArchiveProviderPasswordPrompts{
       "Enter password:", "Enter password (will not be echoed):" // check-i18n:ignore-line
   };
+  // Placeholder argument replaced with the staged source path when a provider needs the file's own directory.
+  inline constexpr std::string_view kArchiveProviderSource = "/proc/self/fd/3";
 
   // Source fd 3, password stdin and the legacy password terminal are private to the bounded child.
   // argv is NUL-terminated and contains no password.

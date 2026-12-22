@@ -22,7 +22,7 @@ Runtime services and optional helpers:
 
 ```sh
 sudo pacman -S --needed shared-mime-info glycin gsettings-desktop-schemas dconf \
-  adwaita-icon-theme gvfs gvfs-smb gvfs-dnssd glib-networking \
+  adwaita-icon-theme gvfs gvfs-smb gvfs-nfs gvfs-dnssd glib-networking \
   ffmpeg ffmpegthumbnailer poppler 7zip xdg-terminal-exec
 ```
 
@@ -44,7 +44,7 @@ Runtime services and optional helpers:
 
 ```sh
 sudo dnf install shared-mime-info glycin-loaders gsettings-desktop-schemas dconf \
-  adwaita-icon-theme gvfs gvfs-smb glib-networking \
+  adwaita-icon-theme gvfs gvfs-smb gvfs-nfs glib-networking \
   ffmpeg-free ffmpegthumbnailer poppler-utils 7zip xdg-terminal-exec
 ```
 

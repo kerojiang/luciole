@@ -17,11 +17,14 @@
 #include "ui/controls/input.h"
 #include "ui/controls/scroll_view.h"
 #include "ui/palette.h"
+#include "util/string_utils.h"
 #include "wayland/toplevel_surface.h"
 #include "wayland/wayland_connection.h"
 
 #include <algorithm>
+#include <cctype>
 #include <cmath>
+#include <string_view>
 
 LocationBarController::LocationBarController(
     PageContext& page, WaylandConnection& connection, FileKeyboardController& keys, MenuController& menus
@@ -153,7 +156,7 @@ std::unique_ptr<Flex> LocationBarController::buildSearchArea() {
            .flexGrow = 1.0F,
            .onChange = [this](const std::string& text) { changeNameFilter(text); },
            .onSubmit =
-               [this](const std::string&) {
+               [this](const std::string& text) {
                  if (m_filterInput->composing()) {
                    return;
                  }
@@ -404,7 +407,8 @@ void LocationBarController::sync() {
   syncSearchVisibility();
   syncAdministrator();
   m_location->setInvalid(m_locationInvalid);
-  const bool recursive = m_page.browser().searchRecursive();
+  m_searchMode = m_page.browser().searchRecursive() ? SearchFieldMode::Search : SearchFieldMode::Filter;
+  const bool recursive = m_searchMode == SearchFieldMode::Search;
   m_scopeButton->setGlyph(recursive ? "search" : "filter");
   m_scopeButton->setTooltip(
       recursive ? i18n::tr("location.search.recursive-tooltip") : i18n::tr("location.search.filter-tooltip")
@@ -921,9 +925,20 @@ void LocationBarController::changeNameFilter(const std::string& text) {
   m_page.resetFileView();
   m_page.browser().editSearchQuery(text);
 }
-void LocationBarController::toggleSearchScope() {
-  m_page.resetFileView();
-  m_page.setSearchRecursive(!m_page.browser().searchRecursive());
+void LocationBarController::toggleSearchScope() { cycleSearchMode(); }
+
+void LocationBarController::cycleSearchMode() {
+  setSearchMode(m_searchMode == SearchFieldMode::Search ? SearchFieldMode::Filter : SearchFieldMode::Search);
+}
+
+void LocationBarController::setSearchMode(SearchFieldMode mode) {
+  m_searchMode = mode;
+  const bool recursive = mode == SearchFieldMode::Search;
+  if (m_page.browser().searchRecursive() != recursive) {
+    m_page.resetFileView();
+    m_page.setSearchRecursive(recursive);
+  }
+  syncSearchVisibility();
   m_page.requestSync();
 }
 

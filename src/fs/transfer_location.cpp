@@ -90,6 +90,11 @@ namespace {
     const auto value = g_uri_get_port(uri);
     return value < 0 ? 445 : value;
   }
+  bool ftpScheme(std::string_view scheme) { return scheme == "ftp" || scheme == "ftps" || scheme == "ftpis"; }
+  int ftpPort(std::string_view scheme) { return scheme == "ftpis" ? 990 : 21; }
+  bool davScheme(std::string_view scheme) {
+    return scheme == "dav" || scheme == "davs" || scheme == "dav+sd" || scheme == "davs+sd";
+  }
   std::optional<std::string> smbPath(const luciole::Location& source, const luciole::Location& target) {
     if (!source.uri().starts_with("smb:") || !target.uri().starts_with("smb:")) {
       return {};
@@ -119,7 +124,8 @@ bool luciole::transferLocationSupported(const Location& location) {
     const auto place = afcPlace(location);
     return place && place->item();
   }
-  return scheme == "sftp" || scheme == "smb" || scheme == "dav" || scheme == "davs";
+  return scheme
+      && (*scheme == "sftp" || *scheme == "smb" || davScheme(*scheme) || ftpScheme(*scheme) || *scheme == "nfs");
 }
 
 bool luciole::transferDeviceSource(const Location& location) {
@@ -160,14 +166,18 @@ std::optional<std::string> luciole::transferLinkTarget(const Location& source, c
     return source.nativePath();
   }
   const auto a = parsed(source, G_URI_FLAGS_ENCODED), b = parsed(destination, G_URI_FLAGS_ENCODED);
-  if (!a
-      || !b
-      || std::string_view(g_uri_get_scheme(a.get())) != "sftp"
-      || std::string_view(g_uri_get_scheme(b.get())) != "sftp"
+  if (!a || !b) {
+    return {};
+  }
+  const auto scheme = std::string_view(g_uri_get_scheme(a.get()));
+  const bool remoteScheme = scheme == "sftp" || ftpScheme(scheme);
+  const int defaultPort = ftpScheme(scheme) ? ftpPort(scheme) : 22;
+  if (!remoteScheme
+      || std::string_view(g_uri_get_scheme(b.get())) != scheme
       || g_ascii_strcasecmp(g_uri_get_host(a.get()), g_uri_get_host(b.get())) != 0
       || g_strcmp0(g_uri_get_userinfo(a.get()), g_uri_get_userinfo(b.get())) != 0
-      || (g_uri_get_port(a.get()) < 0 ? 22 : g_uri_get_port(a.get()))
-          != (g_uri_get_port(b.get()) < 0 ? 22 : g_uri_get_port(b.get()))) {
+      || (g_uri_get_port(a.get()) < 0 ? defaultPort : g_uri_get_port(a.get()))
+          != (g_uri_get_port(b.get()) < 0 ? defaultPort : g_uri_get_port(b.get()))) {
     return {};
   }
   // Preserve literal filename bytes rather than URI escapes; unescape rejects embedded NUL.

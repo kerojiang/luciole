@@ -77,6 +77,7 @@
     "menu": {
       "add-heading": "添加标题…",
       "add-separator": "在下方添加分隔线",
+      "ai": "AI 助手",
       "change-icon": "更改图标…",
       "close-pane": "关闭窗格",
       "close-window": "关闭窗口",
@@ -112,6 +113,7 @@
       "reset-column-widths": "重置所有列宽",
       "search-field": "搜索框",
       "separator-missing": "此分隔线已不可用。",
+      "share-folder": "共享此文件夹",
       "show-all-columns": "显示所有列",
       "sibling-folders": "同级文件夹",
       "siblings-empty": "无同级文件夹",
@@ -264,6 +266,113 @@
       "use-default": "恢复默认视图"
     }
   },
+  "ai": {
+    "dialog": {
+      "title": "AI 助手"
+    },
+    "error": {
+      "api-key-missing": "缺少 API Key：非本地端点需配置 [ai] api_key。",
+      "base-url-empty": "base_url 为空。",
+      "cancelled": "已取消。",
+      "clipboard-unavailable": "剪贴板不可用。",
+      "config": "config.toml 配置错误：{detail}",
+      "confirmation-required": "执行必须经过明确确认。",
+      "disabled": "AI 助手未启用（请在 config.toml 的 [ai] 中设置 enabled = true）。",
+      "dry-run-required": "请先成功试运行后再确认执行。",
+      "empty-instruction": "请先输入任务描述。",
+      "empty-response": "模型返回了空响应。",
+      "empty-script": "模型返回中没有脚本。",
+      "exec-failed": "无法启动脚本：{detail}",
+      "exec-timeout": "脚本在 {seconds} 秒后超时终止。",
+      "http-status": "HTTP {status}：{detail}",
+      "invalid-response": "模型响应中没有消息内容。",
+      "invalid-working-dir": "工作目录无效：{path}",
+      "model-empty": "model 为空。",
+      "network": "网络错误：{detail}",
+      "not-local": "AI 助手只能在本地文件夹中使用。",
+      "parse": "无法解析模型返回：{detail}",
+      "parse-failed": "模型返回既不是合法 JSON，也不是脚本代码块。",
+      "response-too-large": "模型响应超过 8 MiB 上限。",
+      "temp-file": "无法创建临时脚本：{detail}",
+      "timeout": "模型请求超时。",
+      "unsupported-language": "不支持的脚本语言：{language}",
+      "unsupported-provider": "不支持的 AI 提供方：{provider}",
+      "missing-path": "模型回复缺少 path。",
+      "missing-content": "模型回复缺少 content。",
+      "unknown-action": "未知操作：{type}"
+    },
+    "panel": {
+      "error-line": "✕ {message}"
+    },
+    "safety": {
+      "error": {
+        "forbidden": "脚本包含禁止执行的命令：{command}",
+        "unsupported-language": "不支持的脚本语言：{language}"
+      },
+      "warning": {
+        "copy": "脚本包含复制操作。",
+        "delete": "脚本包含删除文件操作。",
+        "dry-run": "请先试运行并检查将要执行的操作。",
+        "mkdir": "脚本包含创建目录操作。",
+        "move": "脚本包含移动或重命名操作。",
+        "permission": "脚本会修改权限或所有者。",
+        "risk-high": "模型将该脚本标记为高风险。",
+        "write": "脚本会写入文件。"
+      }
+    },
+    "status": {
+      "done": "脚本执行完成。",
+      "dry-run-failed": "试运行失败，执行已锁定。",
+      "dry-run-ok": "试运行完成。检查输出后再确认执行。",
+      "dry-run-running": "正在试运行…",
+      "failed": "脚本执行失败，退出码 {code}。",
+      "generating": "正在生成脚本…",
+      "running": "正在执行脚本…",
+      "unsafe": "脚本未通过安全检查，已禁止执行。"
+    },
+    "chat": {
+      "welcome": "可以和我对话，也可以让我读取、写入文件或试运行脚本。",
+      "context": "当前目录：{dir} · 选中：{files}",
+      "context-none": "当前目录：{dir} · 未选中文件",
+      "input-placeholder": "输入消息，Enter 发送，Shift+Enter 换行…",
+      "send": "发送",
+      "copied": "已复制到剪贴板",
+      "script-meta": "{language} · 风险：{risk}",
+      "dry-run-title": "试运行结果",
+      "exec-title": "执行结果",
+      "exit-code": "退出码：{code}",
+      "timed-out": "（超时）",
+      "cancelled": "（已取消）",
+      "no-output": "（无输出）",
+      "confirm-title": "AI 请求执行脚本：",
+      "confirm-execute": "确认执行",
+      "status": {
+        "ready": "就绪",
+        "thinking": "AI 正在思考，请稍候…",
+        "confirm": "AI 想要执行脚本，请确认执行或取消。"
+      },
+      "tool": {
+        "read-ok": "已读取 {path}（{bytes} 字节）",
+        "read-failed": "读取失败：{path}（{detail}）",
+        "write-ok": "已写入 {path}（{bytes} 字节）",
+        "write-failed": "写入失败：{path}（{detail}）",
+        "list-ok": "已列出目录 {path}（{count} 项）",
+        "list-failed": "列出目录失败：{path}（{detail}）",
+        "parse-failed": "无法解析操作：{detail}",
+        "step-limit": "已达到单轮操作步数上限，请继续输入以便我接着处理。",
+        "cancelled": "已取消脚本执行。",
+        "request-failed": "请求失败：{detail}"
+      }
+    },
+    "tool": {
+      "error-missing": "路径不存在",
+      "error-not-file": "不是普通文件",
+      "error-not-directory": "不是目录",
+      "error-binary": "二进制文件",
+      "error-io": "输入输出错误",
+      "truncated": "…（已截断，仅显示前 {bytes} 字节）"
+    }
+  },
   "app": {
     "limit": {
       "pages": "浏览页面数已达上限。",
@@ -336,7 +445,10 @@
       "extract-many-title": "解压",
       "extract-title": "解压",
       "name-label": "压缩包名称",
-      "output-folder-label": "新建输出文件夹"
+      "output-folder-label": "新建输出文件夹",
+      "volume-hint": "将 RAR 分割为多个分卷：输入数字并选择单位（KB、MB、GB）。留空则不分割。",
+      "volume-invalid": "分卷大小必须是大于 0 的数字。",
+      "volume-label": "分卷大小（可选）"
     },
     "entry": {
       "conflicting-types": "压缩包中的条目类型冲突。",
@@ -416,6 +528,7 @@
     "password": {
       "confirm-label": "确认密码",
       "encryption-hint": "ZIP AES-256 可加密保护文件内容，但文件名仍可见。",
+      "encryption-hint-rar": "RAR 密码会同时加密文件内容与文件名。",
       "mismatch": "两次密码不一致。",
       "missing": "请输入密码。",
       "optional-label": "密码（可选）",
@@ -459,6 +572,13 @@
       "multipart-unsupported": "暂不支持分卷 RAR 压缩包。",
       "too-many-trailers": "RAR 尾部标头过多。",
       "trailer-metadata-limit": "RAR 尾部标头超出元数据大小上限。"
+    },
+    "rar-volume": {
+      "ambiguous": "RAR 分卷存在重复的编号。",
+      "inspect-failed": "无法检查 RAR 分卷。",
+      "next-missing": "缺少后续 RAR 分卷，请将所有分卷放在同一文件夹。",
+      "part-missing": "缺少第 {part} 个 RAR 分卷，请将所有分卷放在同一文件夹。",
+      "set-changed": "RAR 分卷集合已变更，请重新加载压缩包内容。"
     },
     "reader": {
       "changed-before-extract": "压缩包在解压前发生更改。",
@@ -548,6 +668,7 @@
       "name-metadata-limit": "压缩源路径名超出元数据大小上限。",
       "password-invalid": "请使用最多 1024 字节且不包含 NUL 字符的密码。",
       "paths-invalid": "压缩包中存在重复、过长或层级过深的路径。",
+      "rar-failed": "无法创建 RAR 压缩包：{error}",
       "replaces-input": "压缩包不能替换其压缩源项目。",
       "source-changed": "压缩源项目已更改。",
       "source-changed-reading": "压缩源项目在读取过程中发生更改。",
@@ -747,6 +868,7 @@
     },
     "view": {
       "close": "关闭",
+      "document-failed": "无法读取文档。",
       "empty": "此文件夹为空。",
       "size-hint": "大小表示当前文件系统中实际占用的磁盘空间，硬链接不重复计入。",
       "title": "磁盘占用分析",
@@ -1114,7 +1236,8 @@
     },
     "discovery": {
       "dns-sd-unavailable": "DNS-SD 发现不可用：{error}",
-      "no-multicast": "没有可用的支持组播的网络接口。"
+      "no-multicast": "没有可用的支持组播的网络接口。",
+      "probe-name": "{host}（{service}）"
     },
     "listing": {
       "link-target-missing": "符号链接目标不可用。可能已不存在或存在循环链接。",
@@ -1478,6 +1601,10 @@
     "error": {
       "source-changed": "预览的项目已更改。请重新选择。"
     },
+    "media": {
+      "pause": "暂停",
+      "play": "播放"
+    },
     "panel": {
       "calculating": "正在计算…",
       "close": "关闭预览",
@@ -1491,11 +1618,14 @@
       "title": "预览"
     },
     "status": {
+      "document-failed": "无法读取文档。",
       "empty": "空",
       "file-changed": "文件已更改",
       "low-resolution": "低分辨率",
+      "media-failed": "无法播放此媒体。",
       "no-text": "无文本预览",
       "not-utf8": "非 UTF-8 文本",
+      "pdf-failed": "无法渲染 PDF 预览。",
       "read-error": "读取错误",
       "remote-file": "远程文件",
       "truncated": "已截断"
@@ -1853,6 +1983,55 @@
     }
   },
   "settings": {
+    "ai": {
+      "api-key": {
+        "hint": "直接保存在 config.toml 中，不使用环境变量。",
+        "label": "API Key",
+        "placeholder": "例如 sk-..."
+      },
+      "base-url": {
+        "hint": "可填写完整地址或基础地址；缺少时会自动补全 /chat/completions。",
+        "label": "接口地址",
+        "placeholder": "例如 http://127.0.0.1:11434/v1"
+      },
+      "card": {
+        "connection": "连接",
+        "safety": "安全"
+      },
+      "enabled": {
+        "hint": "关闭后，右键菜单的 AI 入口和搜索框的 AI 模式都会隐藏。",
+        "label": "启用 AI 助手"
+      },
+      "error": {
+        "base-url": "接口地址不能为空。",
+        "model": "模型名称不能为空。",
+        "save": "保存 AI 设置失败：{detail}"
+      },
+      "forbidden-commands": {
+        "hint": "用逗号分隔的命令名；脚本包含这些命令时禁止执行并提示用户，未列出的命令均允许。",
+        "label": "禁止的命令",
+        "placeholder": "sudo, su, rm, mkfs, dd"
+      },
+      "model": {
+        "hint": "发送给接口的模型标识。",
+        "label": "模型名称",
+        "placeholder": "例如 gpt-4o-mini"
+      },
+      "provider": {
+        "hint": "支持 OpenAI 兼容的 /chat/completions 接口（OpenAI、OpenRouter、Ollama 等）。",
+        "label": "提供方",
+        "openai-compatible": "OpenAI 兼容"
+      },
+      "require-confirmation": {
+        "hint": "必须先成功试运行并手动确认，才会真正执行脚本。",
+        "label": "执行前需要确认"
+      },
+      "saved": "AI 设置已保存。",
+      "timeout": {
+        "hint": "等待模型响应的秒数（1–3600）。",
+        "label": "请求超时"
+      }
+    },
     "browse-archives": {
       "hint": "关闭后将使用默认应用打开压缩包；仍可通过上下文菜单浏览压缩包",
       "label": "在 Luciole 中浏览压缩包"
@@ -2154,6 +2333,7 @@
       "label": "搜索框"
     },
     "section": {
+      "ai": "AI",
       "appearance": "外观",
       "file-picker": "文件选择器",
       "general": "常规",
@@ -2529,6 +2709,47 @@
       "failed": "无法卸载驱动器：{error}",
       "files-open": "无法卸载驱动器：其中仍有文件处于打开状态。",
       "in-use": "无法卸载驱动器：{users} 正在使用此驱动器。"
+    }
+  },
+  "smb": {
+    "share": {
+      "button": {
+        "create": "创建共享",
+        "unshare": "停止共享",
+        "update": "更新共享"
+      },
+      "dialog": {
+        "title": "文件夹共享 (SMB)"
+      },
+      "error": {
+        "empty-name": "共享名不能为空",
+        "failed": "共享失败：{detail}",
+        "folder-missing": "未选中有效文件夹",
+        "invalid-character": "共享名不能包含字符 {character}",
+        "not-ready": "共享窗口已关闭，请重新打开。",
+        "spawn": "无法运行 net：{detail}",
+        "timeout": "net usershare add 超时（10 秒无响应），请检查 Samba 服务状态",
+        "unshare-failed": "停止共享失败：{detail}",
+        "unshare-timeout": "net usershare delete 超时（10 秒无响应），请检查 Samba 服务状态"
+      },
+      "field": {
+        "comment": "注释：",
+        "folder": "文件夹：",
+        "name": "共享名："
+      },
+      "option": {
+        "guest": "访客访问（无需用户账户）",
+        "guest-unsupported": "本机 Samba 未启用 usershare allow guests，勾选会创建失败；启用后重新打开本窗口即可使用。",
+        "writable": "允许他人创建和删除此文件夹中的文件"
+      },
+      "status": {
+        "creating": "正在创建共享…",
+        "existing": "此文件夹已共享为「{name}」，可修改后更新，或停止共享。",
+        "removing": "正在停止共享…",
+        "updating": "正在更新共享…"
+      },
+      "success": "共享成功 {name} -> {path}",
+      "unshared-success": "已停止共享：{name}"
     }
   },
   "status-bar": {

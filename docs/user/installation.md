@@ -3,7 +3,7 @@
 Luciole needs a Wayland session with EGL/OpenGL ES support. Neither the Noctalia shell nor a particular compositor is required.
 
 > [!NOTE]
-> Trash and remote folders require GVfs: your distribution's GIO/GVfs services, the backends you need (SFTP/SSH, SMB, WebDAV) and a session D-Bus connection. Without a backend, a remote address can fail with **Operation not supported**.
+> Trash and remote folders require GVfs: your distribution's GIO/GVfs services, the backends you need (SFTP/SSH, SMB, FTP/FTPS, WebDAV, NFS) and a session D-Bus connection. Without a backend, a remote address can fail with **Operation not supported**.
 
 Prefer a distribution package when one exists. Otherwise [build from source](building.md). Package maintainers find dependencies and the install layout in [PACKAGING.md](../../PACKAGING.md). To use Luciole for other applications' Open and Save dialogs, see [File picker](file-picker.md).
 
@@ -33,7 +33,7 @@ Luciole is available from [Terra](https://terrapkg.com):
 sudo dnf install luciole
 ```
 
-For Trash and network locations, install `gvfs` and the backends you need, such as `gvfs-smb`.
+For Trash and network locations, install `gvfs` and the backends you need, such as `gvfs-smb` or `gvfs-nfs`.
 
 ## openSUSE
 
@@ -155,7 +155,7 @@ Selecting Luciole as the file picker is a separate, optional step; see [File pic
 
 ### GVfs for Trash and remote folders
 
-On NixOS, Trash and remote folders (`sftp://`, `ssh://`, `smb://`, WebDAV) need GVfs services. The Luciole package alone does not enable them, including with `nix run`, Home Manager or hjem.
+On NixOS, Trash and remote folders (`sftp://`, `ssh://`, `smb://`, `ftp://`, `ftps://`, `dav://`, `davs://`, `nfs://`) need GVfs services. The Luciole package alone does not enable them, including with `nix run`, Home Manager or hjem.
 
 Add this to your **NixOS system configuration**:
 
@@ -321,7 +321,7 @@ The third-party channel [`midnight`](https://codeberg.org/stampede/midnight) pro
 Run `guix pull --select=midnight`. The `luciole` package is then available for your configuration or for `guix shell`, which tries it without adding it permanently.
 
 > [!WARNING]
-> Add `gvfs-service-type` to the services of your _system_ configuration. Trash and remote folders (`sftp://`, `ssh://`, `smb://`, WebDAV) need it, and the package alone does not enable it.
+> Add `gvfs-service-type` to the services of your _system_ configuration. Trash and remote folders (`sftp://`, `ssh://`, `smb://`, FTP, WebDAV, NFS) need it, and the package alone does not enable it.
 
 ## Optional features
 
@@ -336,6 +336,6 @@ Missing helpers leave ordinary local browsing available. [PACKAGING.md](../../PA
 | [Installed `.thumbnailer` helpers](preview-and-properties.md#use-custom-thumbnailers) | Bubblewrap (`bwrap`) and the helper for each format                                    |
 | Encrypted 7z archives                                                                 | A system 7-Zip executable                                                              |
 | Terminal actions                                                                      | `xdg-terminal-exec` and a suitable terminal                                            |
-| Trash and mounted network locations                                                   | GIO/GVfs services                                                                      |
+| Trash, remote folders and mounted network locations                               | GIO/GVfs services and the protocol backends                                            |
 
 On distributions where the executable is named `batcat`, use a `bat` symlink on `PATH` as described in the [bat installation guide](https://github.com/sharkdp/bat#on-ubuntu-using-apt).

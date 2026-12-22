@@ -638,7 +638,9 @@ namespace {
     for (const char* uri :
          {"mtp://Phone/Storage/alpha.txt", "gphoto2://Camera/Storage/alpha.txt", "afc://Phone:3/org.App/alpha.txt",
           "sftp://host/share/alpha.txt", "smb://host/share/alpha.txt", "dav://host/share/alpha.txt",
-          "davs://host/share/alpha.txt"}) {
+          "davs://host/share/alpha.txt", "dav+sd://host/share/alpha.txt", "davs+sd://host/share/alpha.txt",
+          "ftp://host/share/alpha.txt", "ftps://host/share/alpha.txt", "ftpis://host/share/alpha.txt",
+          "nfs://host/share/alpha.txt"}) {
       const auto location = luciole::Location::fromUri(uri);
       check(location, false, true, true, false, true, true);
       check(location, false, false, true, false, false, true);

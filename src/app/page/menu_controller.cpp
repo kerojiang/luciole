@@ -54,6 +54,8 @@ namespace {
     OpenIn,
     CopyLocation,
     DiskUsageTarget,
+    ShareFolder,
+    AiActions,
   };
 
   constexpr float kShortSubmenuWidth = 200.0F;
@@ -62,6 +64,10 @@ namespace {
 
   ContextMenuControlEntry openInEntry() {
     return {.id = OpenIn, .label = i18n::tr("actions.menu.open-in"), .hasSubmenu = true, .glyph = "folders"};
+  }
+
+  ContextMenuControlEntry aiActionsEntry() {
+    return {.id = AiActions, .label = i18n::tr("actions.menu.ai"), .glyph = "sparkles"};
   }
 
   // Appends a separator unless `entries` is empty or already ends with one.
@@ -156,6 +162,9 @@ std::vector<ContextMenuControlEntry> MenuController::folderMenuEntries(const luc
   );
   add(Action::Scripts);
   entries.back().hasSubmenu = true;
+  if (m_page.aiEnabled() && request.folder && !request.folder->isTrash() && request.folder->nativePath()) {
+    entries.push_back(aiActionsEntry());
+  }
   return entries;
 }
 
@@ -329,6 +338,13 @@ std::vector<ContextMenuControlEntry> MenuController::itemMenuEntries(const lucio
     if (single != nullptr && !single->symlink && single->location().isNative() && !single->location().isTrash()) {
       entries.push_back({.id = DiskUsageTarget, .label = i18n::tr("actions.app.disk-usage"), .glyph = "chart-pie"});
     }
+    // Samba sharing works on one real local folder per share (the reference script takes the first target).
+    if (single != nullptr && single->type == luciole::FileType::Directory && !single->symlink && singleLocation
+        && singleLocation->isNative() && singleLocation->nativePath() && m_page.smbShareAvailable()) {
+      entries.push_back(
+          {.id = ShareFolder, .label = i18n::tr("actions.menu.share-folder"), .glyph = "share"}
+      );
+    }
   }
   addSeparator(entries);
   if (!trash) {
@@ -346,6 +362,9 @@ std::vector<ContextMenuControlEntry> MenuController::itemMenuEntries(const lucio
   }
   addSeparator(entries);
   add(Action::Properties);
+  if (!trash && m_page.aiEnabled() && request.folder && request.folder->nativePath()) {
+    entries.push_back(aiActionsEntry());
+  }
   return entries;
 }
 
@@ -401,6 +420,16 @@ void MenuController::openFileMenu(std::optional<luciole::EntryId> id, float x, f
           if (request.targets.size() == 1 && m_page.requestCurrent(request, luciole::ActionScope::Targets)) {
             m_page.openDiskUsage(request.targets.front().location);
           }
+        } else if (action == ShareFolder) {
+          if (request.targets.size() == 1 && m_page.requestCurrent(request, luciole::ActionScope::Targets)) {
+            const auto* entry = m_page.browser().model().entry(request.targets.front().id);
+            if (entry != nullptr && entry->type == luciole::FileType::Directory && !entry->symlink
+                && entry->location().nativePath()) {
+              m_page.openSmbShare(*entry->location().nativePath());
+            }
+          }
+        } else if (action == AiActions) {
+          m_page.openAiPanel({});
         } else if (const auto browserAction = luciole::ActionRegistry::fromMenuId(action)) {
           m_page.dispatchAction(*browserAction, request);
         }

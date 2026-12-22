@@ -1,3 +1,5 @@
+#include "fs/gio_interop.h"
+#include "fs/gio_ptr.h"
 #include "i18n/i18n.h"
 #include "operations/archive_support.h"
 
@@ -19,6 +21,113 @@ namespace {
   using namespace luciole;
   using namespace luciole::archive_work;
   namespace fs = std::filesystem;
+  // Parses the rar CLI console stream: redrawn "NN%" progress tokens followed by backspaces or
+  // carriage returns, and the "Adding " line marker that begins each packed entry.
+  struct RarOutputScanner {
+    Progress& progress;
+    std::uint64_t totalBytes = 0;
+    std::string detail;
+    std::size_t items = 0;
+    unsigned word = 0;
+    unsigned digits = 0, digitValue = 0;
+    std::optional<unsigned> pendingPercent;
+    bool lineStart = true;
+    static constexpr std::string_view kEntryMarker = "Adding ";
+
+    RarOutputScanner(Progress& value, std::uint64_t total) : progress(value), totalBytes(total) {}
+    void push(std::string_view chunk) {
+      for (const char c : chunk) {
+        consume(c);
+      }
+      if (!chunk.empty()) {
+        detail.append(chunk);
+        constexpr std::size_t kDetailLimit = 8192;
+        if (detail.size() > kDetailLimit) {
+          detail.erase(0, detail.size() - kDetailLimit / 2);
+        }
+      }
+    }
+    void consume(char c) {
+      if (pendingPercent) {
+        if (c == '\b' || c == '\r') {
+          const auto percent = *pendingPercent;
+          progress.bytes.store(percent >= 100 ? totalBytes : (totalBytes / 100) * percent);
+        }
+        pendingPercent.reset();
+      }
+      if (lineStart) {
+        if (c == kEntryMarker[word]) {
+          if (++word == kEntryMarker.size()) {
+            word = 0;
+            lineStart = false;
+            progress.items.store(++items);
+          }
+        } else {
+          word = 0;
+          if (c != '\n' && c != '\r') {
+            lineStart = false;
+          }
+        }
+      } else if (c == '\n' || c == '\r') {
+        lineStart = true;
+        word = 0;
+      }
+      if (c >= '0' && c <= '9') {
+        if (digits < 3) {
+          digitValue = digitValue * 10U + static_cast<unsigned>(c - '0');
+          ++digits;
+        } else {
+          digits = 0;
+          digitValue = 0;
+        }
+      } else {
+        if (c == '%' && digits > 0) {
+          pendingPercent = digitValue;
+        }
+        digits = 0;
+        digitValue = 0;
+      }
+    }
+  };
+  // Turns the CLI's raw console transcript (backspaces, banners, progress redraws) into a short
+  // readable error detail, keeping the final lines where rar reports the actual failure.
+  std::string failureText(const std::string& text) {
+    std::string clean;
+    clean.reserve(text.size());
+    for (const char c : text) {
+      const auto byte = static_cast<unsigned char>(c);
+      if (c == '\n') {
+        clean += '\n';
+      } else if (c != '\b' && c != '\r' && byte >= 0x20 && byte != 0x7f) {
+        clean += c;
+      }
+    }
+    const auto first = clean.find_first_not_of(" \t\n");
+    if (first == std::string::npos) {
+      return "rar failed";
+    }
+    const auto last = clean.find_last_not_of(" \t\n");
+    clean = clean.substr(first, last - first + 1);
+    constexpr std::size_t kLimit = 1024;
+    if (clean.size() > kLimit) {
+      auto start = clean.size() - kLimit;
+      if (const auto newline = clean.find('\n', start); newline != std::string::npos && newline + 1 < clean.size()) {
+        start = newline + 1;
+      }
+      clean.erase(0, start);
+    }
+    return clean;
+  }
+  // RAR writing is not supported by libarchive; it is delegated to the rar CLI.
+  bool rarAvailable() {
+    static const bool available = [] {
+      gchar* found = g_find_program_in_path("rar");
+      const bool ok = found != nullptr;
+      g_free(found);
+      return ok;
+    }();
+    return available;
+  }
   // libarchive compression-level value; zstd uses its own 1 to 22 scale, the other encoders 1 to 9.
   const char* compressionLevel(ArchiveCompressionLevel level, bool zstd = false) {
     switch (level) {
@@ -320,7 +429,7 @@ namespace {
   }
 } // namespace
 
-bool luciole::archiveEncryptionAvailable() {
+static bool zipEncryptionAvailable() {
   static const bool available = [] {
     const std::unique_ptr<struct archive, decltype(&archive_write_free)> writer(
         archive_write_new(), &archive_write_free
@@ -332,7 +441,14 @@ bool luciole::archiveEncryptionAvailable() {
   return available;
 }
 
-bool luciole::archiveCompressionLevelAvailable(ArchiveFormat format) { return format != ArchiveFormat::Tar; }
+bool luciole::archiveEncryptionAvailable() {
+  // RAR has native password support through the rar CLI, independent of libarchive AES.
+  return zipEncryptionAvailable() || rarAvailable();
+}
+
+bool luciole::archiveCompressionLevelAvailable(ArchiveFormat format) {
+  return format != ArchiveFormat::Tar;
+}
 
 std::optional<std::string> luciole::archivePasswordProblem(std::string_view password, ArchiveFormat format) {
   if (password.size() > 1024 || password.contains('\0')) {
@@ -377,6 +493,10 @@ std::span<const luciole::ArchiveFormatInfo> luciole::archiveFormats() {
         result.push_back(item);
       }
     }
+    // RAR is written by the rar CLI because libarchive cannot encode it; list it first when available.
+    if (rarAvailable()) {
+      result.insert(result.begin(), ArchiveFormatInfo{ArchiveFormat::Rar, "RAR", ".rar"});
+    }
     return result;
   }();
   return formats;
@@ -384,12 +504,17 @@ std::span<const luciole::ArchiveFormatInfo> luciole::archiveFormats() {
 luciole::archive_work::Prepared luciole::archive_work::compress(
     const std::vector<Location>& sources, const Location& destination, ArchiveFormat format,
     ArchiveCompressionLevel level, ArchiveLimits limits, const CancelToken& cancel, Progress& progress,
-    const Passwords& passwords
+    const Passwords& passwords, const std::string& volume
 ) {
   const ArchiveLocale locale;
   auto work = workFor(limits, cancel, progress);
-  if (!passwords.values.empty() && (format != ArchiveFormat::Zip || !archiveEncryptionAvailable())) {
-    throwFileError(FileErrorKind::Unsupported, i18n::tr("archive.writer.aes-unavailable"));
+  if (!passwords.values.empty()) {
+    const bool encOk = format == ArchiveFormat::Zip ? zipEncryptionAvailable()
+                     : format == ArchiveFormat::Rar ? rarAvailable()
+                                                    : false;
+    if (!encOk) {
+      throwFileError(FileErrorKind::Unsupported, i18n::tr("archive.writer.aes-unavailable"));
+    }
   }
   const auto formats = archiveFormats();
   const auto descriptor = std::ranges::find(formats, format, &ArchiveFormatInfo::format);
@@ -400,6 +525,9 @@ luciole::archive_work::Prepared luciole::archive_work::compress(
   (void)parent;
   Stage stage;
   const auto output = fs::path(stage.path) / name;
+
+  // Measure the selected sources first so both the libarchive writer and the rar CLI report
+  // against the same totals before the long compression starts.
   std::uint64_t totalBytes = 0;
   std::size_t totalItems = 0;
   bool totalsKnown = true;
@@ -407,6 +535,7 @@ luciole::archive_work::Prepared luciole::archive_work::compress(
     if (!totalsKnown) {
       break;
     }
+    work.check();
     const fs::path path(native(source));
     const auto inputParent = opened(::open(path.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     measureItem(inputParent.get(), path.filename().native(), work, totalBytes, totalItems, totalsKnown, 0);
@@ -415,6 +544,142 @@ luciole::archive_work::Prepared luciole::archive_work::compress(
     progress.totalBytes.store(totalBytes);
     progress.totalItems.store(totalItems);
   }
+
+  // RAR encoding is delegated to the `rar` CLI; libarchive can only read RAR.
+  if (format == ArchiveFormat::Rar) {
+    work.check();
+    for (const auto& source : sources) {
+      if (source == destination) {
+        throwFileError(FileErrorKind::InvalidArgument, i18n::tr("archive.writer.replaces-input"));
+      }
+    }
+    const char* method = level == ArchiveCompressionLevel::Fast ? "-m0"
+                       : level == ArchiveCompressionLevel::Maximum ? "-m5"
+                                                                   : "-m3";
+    // Messages stay enabled (no -idq) so rar emits its percentage redraws and per-entry markers.
+    std::vector<std::string> args{"rar", "a", "-y", method};
+    if (!passwords.values.empty()) {
+      args.push_back("-hp" + passwords.values.back());
+    }
+    if (!volume.empty()) {
+      args.push_back("-v" + volume);
+    }
+    args.push_back(output.native());
+
+    // Keep archive entries as plain names, matching the native writer: run from the
+    // common parent directory and pass each source's basename with -ep1. Sources in
+    // different folders fall back to absolute paths (entries keep their folders).
+    std::string cwd;
+    bool sameParent = true;
+    const auto firstParent = fs::path(native(sources.front())).parent_path();
+    for (const auto& source : sources) {
+      if (fs::path(native(source)).parent_path() != firstParent) {
+        sameParent = false;
+        break;
+      }
+    }
+    if (sameParent) {
+      args.push_back("-ep1");
+      for (const auto& source : sources) {
+        args.push_back(fs::path(native(source)).filename().native());
+      }
+      cwd = firstParent.native();
+    } else {
+      for (const auto& source : sources) {
+        args.push_back(native(source));
+      }
+    }
+    std::vector<char*> raw;
+    raw.reserve(args.size() + 1);
+    for (auto& arg : args) {
+      raw.push_back(arg.data());
+    }
+    raw.push_back(nullptr);
+    const GioPtr<GSubprocessLauncher> launcher(g_subprocess_launcher_new(
+        static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_MERGE)
+    ));
+    if (!cwd.empty()) {
+      g_subprocess_launcher_set_cwd(launcher.get(), cwd.c_str());
+    }
+    GError* error = nullptr;
+    struct Child {
+      GioPtr<GSubprocess> process;
+      bool reaped = false;
+      ~Child() {
+        if (process && !reaped) {
+          g_subprocess_force_exit(process.get());
+          (void)g_subprocess_wait(process.get(), nullptr, nullptr);
+        }
+      }
+    } child{GioPtr<GSubprocess>(g_subprocess_launcher_spawnv(launcher.get(), raw.data(), &error))};
+    const GErrorPtr ownedError(error);
+    if (!child.process) {
+      const std::string detail = ownedError ? ownedError->message : "rar failed";
+      throwFileError(FileErrorKind::Other, i18n::tr("archive.writer.rar-failed", "error", detail));
+    }
+    g_signal_connect_object(
+        gioCancellable(work.cancel), "cancelled",
+        G_CALLBACK(+[](GCancellable*, GSubprocess* value) { g_subprocess_force_exit(value); }), child.process.get(),
+        G_CONNECT_DEFAULT
+    );
+    RarOutputScanner scanner{progress, totalsKnown ? totalBytes : 0};
+    // Stream the console output so the archive row advances while rar works and cancellation stops it.
+    if (auto* stream = g_subprocess_get_stdout_pipe(child.process.get())) {
+      std::array<char, 4096> buffer{};
+      for (;;) {
+        work.check();
+        const auto count =
+            g_input_stream_read(stream, buffer.data(), buffer.size(), gioCancellable(work.cancel), nullptr);
+        if (count < 0) {
+          work.check();
+          throwFileError(FileErrorKind::Other, i18n::tr("archive.writer.rar-failed", "error", "output-read-failed"));
+        }
+        if (count == 0) {
+          break;
+        }
+        scanner.push({buffer.data(), static_cast<std::size_t>(count)});
+      }
+    }
+    child.reaped = g_subprocess_wait(child.process.get(), nullptr, nullptr);
+    work.check();
+    const bool exited = child.reaped && g_subprocess_get_if_exited(child.process.get());
+    const int exitStatus = exited ? g_subprocess_get_exit_status(child.process.get()) : -1;
+    if (!exited || exitStatus != 0) {
+      throwFileError(
+          FileErrorKind::Other, i18n::tr("archive.writer.rar-failed", "error", failureText(scanner.detail))
+      );
+    }
+    work.check();
+    if (totalsKnown) {
+      progress.bytes.store(totalBytes);
+    }
+    // Split archives are written as name.part1.rar, name.part2.rar, ... and the plain
+    // archive name is not created at all, so take every file the CLI produced in the
+    // fresh stage: the first one is the primary output and the rest are published with it.
+    std::vector<Location> produced;
+    for (const auto& entry : fs::directory_iterator(stage.path)) {
+      if (entry.is_regular_file()) {
+        produced.push_back(Location::fromPath(entry.path().native()));
+      }
+    }
+    std::sort(produced.begin(), produced.end(), [](const Location& a, const Location& b) {
+      return a.uri() < b.uri();
+    });
+    if (produced.empty()) {
+      throwFileError(FileErrorKind::Other, i18n::tr("archive.writer.rar-failed", "error", "no archive produced"));
+    }
+    Location outputLocation = produced.front();
+    produced.erase(produced.begin());
+    return {
+        .stage = stage.release(),
+        .catalog = {},
+        .output = std::move(outputLocation),
+        .expandedBytes = work.expanded,
+        .exported = {},
+        .extraOutputs = std::move(produced)
+    };
+  }
+
   Writer writer(output.native(), *descriptor, level, work, passwords);
   std::set<std::string> names;
   for (const auto& source : sources) {

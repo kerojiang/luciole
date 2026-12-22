@@ -1,6 +1,7 @@
 #include "thumbnails/preview_service.h"
 
 #include "fs/entry_access.h"
+#include "thumbnails/document_preview.h"
 #include "fs/gio_interop.h"
 #include "i18n/i18n.h"
 
@@ -41,6 +42,7 @@ namespace {
     // The preview is ready: it has text, or the file is empty.
     bool shown = false;
     std::shared_ptr<const std::vector<luciole::PreviewHighlightSpan>> highlights = nullptr;
+    std::shared_ptr<const luciole::FileIconImage> image;
   };
   TextResult readText(const luciole::DirectoryEntry& entry, GCancellable* cancel) {
     using namespace luciole;
@@ -170,6 +172,21 @@ namespace {
     };
   }
 
+  TextResult readPreview(const luciole::DirectoryEntry& entry, GCancellable* cancel, int pixels) {
+    const auto kind = luciole::previewKind(entry);
+    if (kind == luciole::PreviewKind::PlainText) {
+      return readText(entry, cancel);
+    }
+    auto document = luciole::renderDocumentPreview(entry, pixels, cancel);
+    TextResult result;
+    result.message = std::move(document.message);
+    result.error = document.error;
+    result.shown = document.shown;
+    result.image = std::move(document.image);
+    result.text = std::move(document.text);
+    return result;
+  }
+
   // The walk only counts native folders, so others get no contents row.
   bool countsFolderTotals(const luciole::DirectoryEntry& entry) {
     return entry.type == luciole::FileType::Directory && !entry.symlink && entry.location().isNative();
@@ -179,6 +196,8 @@ namespace {
 struct luciole::PreviewService::State : std::enable_shared_from_this<State> {
   explicit State(ThumbnailService& shared) : thumbnails(shared) {}
   PreviewSnapshot view;
+  // Owns the active audio/video player; view.media mirrors it for the UI while the same item stays selected.
+  std::shared_ptr<MediaPlayer> media;
   ThumbnailService& thumbnails;
   PreviewMetadataService metadata;
   FolderTotalsService totals;
@@ -191,12 +210,19 @@ struct luciole::PreviewService::State : std::enable_shared_from_this<State> {
   std::size_t folderSizeLimit = std::numeric_limits<std::size_t>::max();
   TimeFormat timeFormat = TimeFormat::Hour24;
   bool running = false, pending = false, alive = true, folderTotals = true;
+  bool autoplayApplied = false;
+  std::function<void()> frameChanged;
   void resetSelection() {
     ++serial;
     pending = false;
     if (cancel) {
       g_cancellable_cancel(cancel.get());
     }
+    if (media) {
+      media->close();
+      media.reset();
+    }
+    autoplayApplied = false;
     view = {};
     pendingImage.reset();
     // Lets the shared service cancel the superseded decode now rather than at the next frame.
@@ -210,9 +236,56 @@ struct luciole::PreviewService::State : std::enable_shared_from_this<State> {
       view.image = pendingImage;
     }
     view.imageUpgradeFailed = !pendingImage->pixels;
-    view.status = view.image && view.image->pixels ? PreviewStatus::Ready : PreviewStatus::Unavailable;
-    view.message = !pendingImage->pixels && view.image ? i18n::tr("preview.status.low-resolution") : std::string();
+    if (!media) {
+      view.status = view.image && view.image->pixels ? PreviewStatus::Ready : PreviewStatus::Unavailable;
+      view.message = !pendingImage->pixels && view.image ? i18n::tr("preview.status.low-resolution") : std::string();
+    }
     pendingImage.reset();
+  }
+  // Mirrors the player's state into the snapshot: the player owns loaded/playing/position and errors.
+  void syncMedia() {
+    if (!media) {
+      return;
+    }
+    auto next = media->state();
+    view.mediaState = next;
+    if (!next.error.empty()) {
+      view.status = PreviewStatus::Error;
+      view.message = next.error;
+    } else if (next.loaded) {
+      view.status = PreviewStatus::Ready;
+      view.message.clear();
+    } else {
+      view.status = PreviewStatus::Loading;
+    }
+  }
+  void startMedia(const DirectoryEntry& entry, bool video, bool autoplay, int side) {
+    const auto path = entry.location().nativePath();
+    if (!path) {
+      view.status = PreviewStatus::Error;
+      view.message = i18n::tr("preview.status.remote-file");
+      return;
+    }
+    const std::weak_ptr<State> weak = shared_from_this();
+    auto player = std::make_shared<MediaPlayer>();
+    player->setChangedCallback([weak] {
+      if (const auto state = weak.lock(); state && state->alive && state->media) {
+        state->syncMedia();
+        state->notify();
+      }
+    });
+    player->setFrameCallback([weak] {
+      if (const auto state = weak.lock(); state && state->alive && state->frameChanged) {
+        state->frameChanged();
+      }
+    });
+    media = player;
+    view.media = player;
+    view.status = PreviewStatus::Loading;
+    view.message.clear();
+    player->open(*path, video, autoplay, side);
+    autoplayApplied = autoplay;
+    syncMedia();
   }
   void notify() {
     if (changed) {
@@ -230,8 +303,9 @@ struct luciole::PreviewService::State : std::enable_shared_from_this<State> {
       std::shared_ptr<State> owner;
       DirectoryEntry entry;
       std::uint64_t serial;
+      int pixels;
     };
-    auto* work = new Work{shared_from_this(), *view.entry, serial};
+    auto* work = new Work{shared_from_this(), *view.entry, serial, pixels};
     const GioPtr<GTask> task(g_task_new(
         nullptr, cancel.get(),
         [](GObject*, GAsyncResult* result, gpointer) {
@@ -244,6 +318,10 @@ struct luciole::PreviewService::State : std::enable_shared_from_this<State> {
             state->view.text = std::move(text->text);
             state->view.message = std::move(text->message);
             state->view.highlights = std::move(text->highlights);
+            if (text->image) {
+              state->view.image = std::move(text->image);
+              state->view.imageUpgradeFailed = false;
+            }
             state->view.status = text->error ? PreviewStatus::Error
                 : text->shown                ? PreviewStatus::Ready
                                              : PreviewStatus::Unavailable;
@@ -255,7 +333,8 @@ struct luciole::PreviewService::State : std::enable_shared_from_this<State> {
     ));
     g_task_set_task_data(task.get(), work, [](gpointer p) { delete static_cast<Work*>(p); });
     g_task_run_in_thread(task.get(), [](GTask* task, gpointer, gpointer data, GCancellable* cancel) {
-      auto result = std::make_unique<TextResult>(readText(static_cast<Work*>(data)->entry, cancel));
+      auto* work = static_cast<Work*>(data);
+      auto result = std::make_unique<TextResult>(readPreview(work->entry, cancel, work->pixels));
       g_task_return_pointer(task, result.release(), [](gpointer p) { delete static_cast<TextResult*>(p); });
     });
   }
@@ -331,12 +410,17 @@ void luciole::PreviewService::clear() {
   m_state->resetSelection();
 }
 void luciole::PreviewService::show(
-    std::optional<DirectoryEntry> entry, int pixels, std::shared_ptr<const FileIconImage> prepared
+    std::optional<DirectoryEntry> entry, int pixels, std::shared_ptr<const FileIconImage> prepared, bool mediaAutoplay,
+    int mediaSide
 ) {
+  const auto kind = entry ? previewKind(*entry) : PreviewKind::None;
+  const bool media = kind == PreviewKind::Audio || kind == PreviewKind::Video;
+  const bool pdf = kind == PreviewKind::Pdf;
+  const bool textual = kind == PreviewKind::PlainText || kind == PreviewKind::DocumentText;
   pixels = ThumbnailService::pixelSizeClass(
       pixels,
-      entry && entry->contentType && entry->contentType->starts_with("image/") ? ThumbnailPurpose::Preview
-                                                                               : ThumbnailPurpose::Thumbnail
+      entry && ((entry->contentType && entry->contentType->starts_with("image/")) || pdf) ? ThumbnailPurpose::Preview
+                                                                                          : ThumbnailPurpose::Thumbnail
   );
   if (!entry) {
     if (m_state->view.entry) {
@@ -347,10 +431,27 @@ void luciole::PreviewService::show(
   }
   const auto& options = m_state->thumbnails.options();
   const bool unchanged = m_state->view.entry && sameSource(*entry, *m_state->view.entry) && options == m_state->options;
+  if (unchanged && media) {
+    // Same item stays loaded: keep playback running, only follow the view size and a new autoplay request (a quick
+    // preview opened for an item already shown paused in the docked pane).
+    if (m_state->media) {
+      if (mediaSide > 0) {
+        m_state->media->setSide(mediaSide);
+      }
+      if (mediaAutoplay) {
+        if (!m_state->autoplayApplied) {
+          m_state->autoplayApplied = true;
+          m_state->media->setPaused(false);
+        }
+      } else {
+        m_state->autoplayApplied = false;
+      }
+    }
+    return;
+  }
   if (unchanged
-      && (pixels == m_state->pixels
-          || (pixels < m_state->pixels && !m_state->view.imageUpgradeFailed)
-          || (entry->contentType && luciole::contentTypeIsText(*entry->contentType)))) {
+      && (textual || pixels == m_state->pixels
+          || (pixels < m_state->pixels && !m_state->view.imageUpgradeFailed))) {
     if (prepared && prepared->pixels && (!m_state->view.image || !m_state->view.image->pixels)) {
       m_state->view.image = std::move(prepared);
       m_state->view.status = PreviewStatus::Ready;
@@ -360,7 +461,7 @@ void luciole::PreviewService::show(
     }
     return;
   }
-  if (unchanged && m_state->view.image && m_state->view.image->pixels) {
+  if (unchanged && m_state->view.image && m_state->view.image->pixels && !textual) {
     prepared = m_state->view.image;
   }
   m_state->resetSelection();
@@ -387,17 +488,19 @@ void luciole::PreviewService::show(
   state.view.message.clear();
   if (entry->type == luciole::FileType::Regular && !entry->symlink && luciole::entryAccess(*entry).read != false) {
     state.view.status = PreviewStatus::Loading;
-    if (entry->contentType && luciole::contentTypeIsText(*entry->contentType)) {
+    if (kind == PreviewKind::PlainText || kind == PreviewKind::DocumentText || kind == PreviewKind::Pdf) {
       state.pending = true;
       state.start();
     } else {
       if (prepared && prepared->pixels) {
         state.view.image = std::move(prepared);
-        state.view.status = PreviewStatus::Ready;
+        state.view.status = media ? PreviewStatus::Loading : PreviewStatus::Ready;
       }
       state.pendingImage = state.thumbnails.request(*entry, pixels, true, ThumbnailPurpose::Preview);
       state.imageChanged();
-      if (!state.pendingImage && !state.view.image) {
+      if (media) {
+        state.startMedia(*entry, kind == PreviewKind::Video, mediaAutoplay, mediaSide);
+      } else if (!state.pendingImage && !state.view.image) {
         state.view.status = PreviewStatus::Unavailable;
       }
     }
@@ -406,6 +509,19 @@ void luciole::PreviewService::show(
 }
 void luciole::PreviewService::setChangedCallback(std::function<void()> callback) {
   m_state->changed = std::move(callback);
+}
+void luciole::PreviewService::setFrameCallback(std::function<void()> callback) {
+  m_state->frameChanged = std::move(callback);
+}
+void luciole::PreviewService::toggleMediaPlayback() {
+  if (m_state->media) {
+    m_state->media->togglePause();
+  }
+}
+void luciole::PreviewService::seekMedia(double seconds) {
+  if (m_state->media) {
+    m_state->media->seek(seconds);
+  }
 }
 const luciole::PreviewSnapshot& luciole::PreviewService::snapshot() const { return m_state->view; }
 bool luciole::PreviewService::busy() const {

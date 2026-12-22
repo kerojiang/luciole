@@ -38,6 +38,8 @@ namespace luciole::archive_work {
     std::uint64_t expandedBytes = 0;
     bool archive = false;
     std::vector<Location> exported;
+    // Additional files produced by a split archive (e.g. RAR .part2.rar), published alongside `output`.
+    std::vector<Location> extraOutputs;
   };
   // Entry icons are left empty; see archive_icons.h.
   Prepared inspect(
@@ -47,7 +49,7 @@ namespace luciole::archive_work {
   Prepared compress(
       const std::vector<Location>& sources, const Location& destination, ArchiveFormat format,
       ArchiveCompressionLevel level, ArchiveLimits limits, const CancelToken& cancel, Progress& progress,
-      const Passwords& passwords = {}
+      const Passwords& passwords = {}, const std::string& volume = {}
   );
   Prepared extract(
       const Location& source, const Location& destination, const std::vector<std::string>& selected,

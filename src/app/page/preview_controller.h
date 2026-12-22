@@ -1,5 +1,6 @@
 #pragma once
 
+#include "fs/directory_entries.h"
 #include "render/scene/node.h"
 
 #include <memory>
@@ -47,6 +48,7 @@ public:
 
 private:
   void openPreviewed(bool with);
+  void openEntry(luciole::DirectoryEntry entry, bool with);
   void toggleQuickPreviewExpanded();
   std::unique_ptr<FilePreviewView> makeView(bool quick);
   // The quick preview's content size within the window.

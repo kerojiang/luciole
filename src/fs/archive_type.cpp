@@ -52,6 +52,28 @@ bool luciole::archiveCompressionAvailable(ArchiveCompression compression) {
   return false;
 }
 
+std::optional<unsigned> luciole::rarPartVolume(std::string_view name) {
+  const luciole::GString lower(g_ascii_strdown(std::string(name).c_str(), -1));
+  const std::string_view text(lower.get());
+  if (!text.ends_with(".rar")) {
+    return std::nullopt;
+  }
+  const auto body = text.substr(0, text.size() - 4);
+  const auto part = body.rfind(".part");
+  if (part == std::string_view::npos) {
+    return std::nullopt;
+  }
+  const auto number = body.substr(part + 5);
+  if (!digits(number) || number.size() > 6) {
+    return std::nullopt;
+  }
+  unsigned value = 0;
+  for (const auto c : number) {
+    value = value * 10U + static_cast<unsigned>(c - '0');
+  }
+  return value ? std::optional<unsigned>(value) : std::nullopt;
+}
+
 std::optional<unsigned> luciole::splitZipPart(const Location& location) {
   const auto name = location.basename();
   if (!name || name->size() < 8) {
@@ -112,6 +134,9 @@ bool luciole::isSupportedArchive(const Location& location, std::string_view mime
       return false;
     }
   }
+  if (rarPartVolume(text)) {
+    return true;
+  }
   if (rarVolumeName(text)) {
     return false;
   }
@@ -169,15 +194,24 @@ std::string luciole::archiveFolderName(const Location& location) {
   const luciole::GString lower(g_ascii_strdown(name.c_str(), -1));
   const std::string_view text(lower.get());
   bool stripped = false;
-  for (const auto suffix :
-       {std::string_view(".zip.001"), std::string_view(".tar.bz2"), std::string_view(".tar.zst"),
-        std::string_view(".tar.gz"), std::string_view(".tar.xz"), std::string_view(".txz"), std::string_view(".tbz2"),
-        std::string_view(".tzst"), std::string_view(".tbz"), std::string_view(".tgz"), std::string_view(".zip"),
-        std::string_view(".tar"), std::string_view(".7z"), std::string_view(".rar")}) {
-    if (text.ends_with(suffix) && name.size() >= suffix.size()) {
-      name.resize(name.size() - suffix.size());
+  if (rarPartVolume(text)) {
+    // A RAR volume already dropped its ".partNN.rar" suffix; the generic suffix loop below must not run on the
+    // shortened name with the original name's ending.
+    if (const auto cut = text.rfind(".part"); cut != std::string_view::npos && cut < name.size()) {
+      name.resize(cut);
       stripped = true;
-      break;
+    }
+  } else {
+    for (const auto suffix :
+         {std::string_view(".zip.001"), std::string_view(".tar.bz2"), std::string_view(".tar.zst"),
+          std::string_view(".tar.gz"), std::string_view(".tar.xz"), std::string_view(".txz"),
+          std::string_view(".tbz2"), std::string_view(".tzst"), std::string_view(".tbz"), std::string_view(".tgz"),
+          std::string_view(".zip"), std::string_view(".tar"), std::string_view(".7z"), std::string_view(".rar")}) {
+      if (text.ends_with(suffix) && name.size() >= suffix.size()) {
+        name.resize(name.size() - suffix.size());
+        stripped = true;
+        break;
+      }
     }
   }
   if (!stripped) {

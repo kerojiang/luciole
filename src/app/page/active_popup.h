@@ -35,6 +35,8 @@ public:
     RunProgram,
     Operations,
     OperationDetails,
+    AiPanel,
+    SmbShare,
     SeparatorHeading,
   };
 

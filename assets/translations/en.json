@@ -77,6 +77,7 @@
     "menu": {
       "add-heading": "Add Heading…",
       "add-separator": "Add Separator Below",
+      "ai": "AI Assistant",
       "change-icon": "Change Icon…",
       "close-pane": "Close Pane",
       "close-window": "Close Window",
@@ -112,6 +113,7 @@
       "reset-column-widths": "Reset All Column Widths",
       "search-field": "Search Field",
       "separator-missing": "This separator is no longer available.",
+      "share-folder": "Share This Folder",
       "show-all-columns": "Show All Columns",
       "sibling-folders": "Sibling Folders",
       "siblings-empty": "No sibling folders",
@@ -264,6 +266,113 @@
       "use-default": "Use Default View for This Folder"
     }
   },
+  "ai": {
+    "dialog": {
+      "title": "AI Assistant"
+    },
+    "error": {
+      "api-key-missing": "API key is missing: set [ai] api_key for a non-local endpoint.",
+      "base-url-empty": "base_url is empty.",
+      "cancelled": "Cancelled.",
+      "clipboard-unavailable": "Clipboard is not available.",
+      "config": "config.toml error: {detail}",
+      "confirmation-required": "Execution requires explicit confirmation.",
+      "disabled": "AI assistant is disabled in config.toml ([ai] enabled = true).",
+      "dry-run-required": "Run a successful dry run before executing the script.",
+      "empty-instruction": "Enter an instruction first.",
+      "empty-response": "The model returned an empty response.",
+      "empty-script": "The model response has no script.",
+      "exec-failed": "Could not start the script: {detail}",
+      "exec-timeout": "Script timed out after {seconds} seconds.",
+      "http-status": "HTTP {status}: {detail}",
+      "invalid-response": "The model reply has no message content.",
+      "invalid-working-dir": "Invalid working directory: {path}",
+      "model-empty": "model is empty.",
+      "network": "Network error: {detail}",
+      "not-local": "The AI assistant only works in a local folder.",
+      "parse": "Could not parse the model reply: {detail}",
+      "parse-failed": "The model response is not valid JSON or a script code block.",
+      "response-too-large": "The model response exceeded 8 MiB.",
+      "temp-file": "Could not create the temporary script: {detail}",
+      "timeout": "The model request timed out.",
+      "unsupported-language": "Unsupported script language: {language}",
+      "unsupported-provider": "Unsupported AI provider: {provider}",
+      "missing-path": "The model reply is missing a path.",
+      "missing-content": "The model reply is missing content.",
+      "unknown-action": "Unknown action: {type}"
+    },
+    "panel": {
+      "error-line": "✕ {message}"
+    },
+    "safety": {
+      "error": {
+        "forbidden": "Forbidden command: {command}",
+        "unsupported-language": "Unsupported script language: {language}"
+      },
+      "warning": {
+        "copy": "The script copies files.",
+        "delete": "The script deletes files.",
+        "dry-run": "Run a dry run first and review the planned operations.",
+        "mkdir": "The script creates directories.",
+        "move": "The script moves or renames files.",
+        "permission": "The script changes permissions or ownership.",
+        "risk-high": "The model rated this script as high risk.",
+        "write": "The script writes to files."
+      }
+    },
+    "status": {
+      "done": "Script finished.",
+      "dry-run-failed": "Dry run failed. Execution stays locked.",
+      "dry-run-ok": "Dry run finished. Review the output, then confirm execution.",
+      "dry-run-running": "Running dry run...",
+      "failed": "Script failed with exit code {code}.",
+      "generating": "Generating script...",
+      "running": "Running script...",
+      "unsafe": "The script was blocked by the safety check."
+    },
+    "chat": {
+      "welcome": "Chat with me, or ask me to read or write files and dry-run scripts.",
+      "context": "Folder: {dir} · Selected: {files}",
+      "context-none": "Folder: {dir} · No selection",
+      "input-placeholder": "Type a message. Enter sends, Shift+Enter adds a new line…",
+      "send": "Send",
+      "copied": "Copied to clipboard",
+      "script-meta": "{language} · risk: {risk}",
+      "dry-run-title": "Dry run result",
+      "exec-title": "Execution result",
+      "exit-code": "Exit code: {code}",
+      "timed-out": "(timed out)",
+      "cancelled": "(cancelled)",
+      "no-output": "(no output)",
+      "confirm-title": "AI wants to run a script:",
+      "confirm-execute": "Run",
+      "status": {
+        "ready": "Ready",
+        "thinking": "AI is thinking, please wait…",
+        "confirm": "AI wants to run a script. Confirm or cancel."
+      },
+      "tool": {
+        "read-ok": "Read {path} ({bytes} bytes)",
+        "read-failed": "Could not read {path}: {detail}",
+        "write-ok": "Wrote {path} ({bytes} bytes)",
+        "write-failed": "Could not write {path}: {detail}",
+        "list-ok": "Listed {path} ({count} entries)",
+        "list-failed": "Could not list {path}: {detail}",
+        "parse-failed": "Could not parse action: {detail}",
+        "step-limit": "Step limit reached for this message. Send another message to continue.",
+        "cancelled": "Script execution cancelled.",
+        "request-failed": "Request failed: {detail}"
+      }
+    },
+    "tool": {
+      "error-missing": "Path does not exist",
+      "error-not-file": "Not a regular file",
+      "error-not-directory": "Not a directory",
+      "error-binary": "Binary file",
+      "error-io": "I/O error",
+      "truncated": "… (truncated to the first {bytes} bytes)"
+    }
+  },
   "app": {
     "limit": {
       "pages": "Browser page limit reached.",
@@ -336,7 +445,10 @@
       "extract-many-title": "Extract Archives",
       "extract-title": "Extract Archive",
       "name-label": "Archive Name",
-      "output-folder-label": "New Output Folder"
+      "output-folder-label": "New Output Folder",
+      "volume-hint": "Split RAR into volumes: enter a size and choose a unit (KB, MB or GB). Leave empty for a single file.",
+      "volume-invalid": "Volume size must be a number greater than 0.",
+      "volume-label": "Volume size (optional)"
     },
     "entry": {
       "conflicting-types": "Archive entries have conflicting types.",
@@ -417,6 +529,7 @@
     "password": {
       "confirm-label": "Confirm Password",
       "encryption-hint": "ZIP AES-256 protects file contents. File names remain visible.",
+      "encryption-hint-rar": "RAR encrypts both file contents and file names (-hp).",
       "mismatch": "Passwords do not match.",
       "missing": "Enter a password.",
       "optional-label": "Password (optional)",
@@ -460,6 +573,13 @@
       "multipart-unsupported": "Multipart RAR archives are not supported yet.",
       "too-many-trailers": "RAR has too many trailing headers.",
       "trailer-metadata-limit": "RAR trailing headers exceed the metadata limit."
+    },
+    "rar-volume": {
+      "ambiguous": "The RAR volume set has duplicate part numbers.",
+      "inspect-failed": "Could not inspect the RAR volumes.",
+      "next-missing": "The next RAR volume is missing. Keep all volumes in the same folder.",
+      "part-missing": "RAR volume {part} is missing. Keep all volumes in the same folder.",
+      "set-changed": "The RAR volume set changed. Reload the archive contents."
     },
     "reader": {
       "changed-before-extract": "Archive changed before extraction.",
@@ -549,6 +669,7 @@
       "name-metadata-limit": "Archive source names exceed the metadata limit.",
       "password-invalid": "Use a password of at most 1024 bytes without NUL characters.",
       "paths-invalid": "Archive paths are duplicated or too deep.",
+      "rar-failed": "Could not create the RAR archive: {error}",
       "replaces-input": "An archive cannot replace one of its inputs.",
       "source-changed": "An archive source changed.",
       "source-changed-reading": "An archive source changed while reading.",
@@ -748,6 +869,7 @@
     },
     "view": {
       "close": "Close Disk Usage",
+      "document-failed": "Could not read the document.",
       "empty": "This folder is empty.",
       "size-hint": "Sizes show allocated disk space on this filesystem, counting hardlinks once.",
       "title": "Disk Usage",
@@ -1115,7 +1237,8 @@
     },
     "discovery": {
       "dns-sd-unavailable": "DNS-SD discovery is unavailable: {error}",
-      "no-multicast": "No multicast-capable network interface is available."
+      "no-multicast": "No multicast-capable network interface is available.",
+      "probe-name": "{host} ({service})"
     },
     "listing": {
       "link-target-missing": "The symbolic link target is unavailable. It may be missing or contain a link loop.",
@@ -1479,6 +1602,10 @@
     "error": {
       "source-changed": "The previewed item changed. Select it again."
     },
+    "media": {
+      "pause": "Pause",
+      "play": "Play"
+    },
     "panel": {
       "calculating": "Calculating…",
       "close": "Close preview",
@@ -1492,11 +1619,14 @@
       "title": "Preview"
     },
     "status": {
+      "document-failed": "Could not read the document.",
       "empty": "Empty",
       "file-changed": "File changed",
       "low-resolution": "Low resolution",
+      "media-failed": "Could not play the media.",
       "no-text": "No text preview",
       "not-utf8": "Not UTF-8 text",
+      "pdf-failed": "Could not render the PDF preview.",
       "read-error": "Read error",
       "remote-file": "Remote file",
       "truncated": "Truncated"
@@ -1854,6 +1984,55 @@
     }
   },
   "settings": {
+    "ai": {
+      "api-key": {
+        "hint": "Stored in config.toml. Environment variables are not used.",
+        "label": "API key",
+        "placeholder": "e.g. sk-..."
+      },
+      "base-url": {
+        "hint": "Full or base endpoint; /chat/completions is appended when missing.",
+        "label": "API base URL",
+        "placeholder": "e.g. http://127.0.0.1:11434/v1"
+      },
+      "card": {
+        "connection": "Connection",
+        "safety": "Safety"
+      },
+      "enabled": {
+        "hint": "When off, AI menu entries and the toolbar AI mode are hidden.",
+        "label": "Enable AI assistant"
+      },
+      "error": {
+        "base-url": "The API base URL cannot be empty.",
+        "model": "The model name cannot be empty.",
+        "save": "Could not save AI settings: {detail}"
+      },
+      "forbidden-commands": {
+        "hint": "Comma-separated command names. Scripts containing these commands are blocked and reported to the user; commands not listed are allowed.",
+        "label": "Forbidden commands",
+        "placeholder": "sudo, su, rm, mkfs, dd"
+      },
+      "model": {
+        "hint": "Model name sent to the endpoint.",
+        "label": "Model",
+        "placeholder": "e.g. gpt-4o-mini"
+      },
+      "provider": {
+        "hint": "OpenAI-compatible /chat/completions endpoints (OpenAI, OpenRouter, Ollama, ...).",
+        "label": "Provider",
+        "openai-compatible": "OpenAI compatible"
+      },
+      "require-confirmation": {
+        "hint": "Execution stays locked until a dry run succeeds and you confirm it.",
+        "label": "Require confirmation"
+      },
+      "saved": "AI settings saved.",
+      "timeout": {
+        "hint": "Seconds to wait for the model response (1-3600).",
+        "label": "Request timeout"
+      }
+    },
     "browse-archives": {
       "hint": "Otherwise Open uses the default application; Browse Archive stays in the context menu",
       "label": "Browse Archives in Luciole"
@@ -2155,6 +2334,7 @@
       "label": "Search Field"
     },
     "section": {
+      "ai": "AI",
       "appearance": "Appearance",
       "file-picker": "File Picker",
       "general": "General",
@@ -2535,6 +2715,47 @@
       "failed": "Could not unmount the drive: {error}",
       "files-open": "Could not unmount the drive: files on it are still open.",
       "in-use": "Could not unmount the drive: it is in use by {users}."
+    }
+  },
+  "smb": {
+    "share": {
+      "button": {
+        "create": "Create Share",
+        "unshare": "Stop Sharing",
+        "update": "Update Share"
+      },
+      "dialog": {
+        "title": "Folder Sharing (SMB)"
+      },
+      "error": {
+        "empty-name": "The share name cannot be empty.",
+        "failed": "Sharing failed: {detail}",
+        "folder-missing": "No valid folder was selected.",
+        "invalid-character": "The share name cannot contain the character {character}",
+        "not-ready": "The share dialog is closed. Reopen it and try again.",
+        "spawn": "Could not run net: {detail}",
+        "timeout": "net usershare add timed out (no response in 10 seconds). Check the Samba service.",
+        "unshare-failed": "Stopping the share failed: {detail}",
+        "unshare-timeout": "net usershare delete timed out (no response in 10 seconds). Check the Samba service."
+      },
+      "field": {
+        "comment": "Comment:",
+        "folder": "Folder:",
+        "name": "Share name:"
+      },
+      "option": {
+        "guest": "Guest access (no user account required)",
+        "guest-unsupported": "Samba has not enabled \"usershare allow guests\" on this machine; ticking it would fail. Enable it and reopen this dialog to use guest access.",
+        "writable": "Allow others to create and delete files in this folder"
+      },
+      "status": {
+        "creating": "Creating share…",
+        "existing": "This folder is already shared as \"{name}\". Update it or stop sharing.",
+        "removing": "Stopping the share…",
+        "updating": "Updating the share…"
+      },
+      "success": "Shared {name} -> {path}",
+      "unshared-success": "Stopped sharing: {name}"
     }
   },
   "status-bar": {

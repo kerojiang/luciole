@@ -143,6 +143,8 @@ void TextInputService::cleanup() {
   m_activeSurface = nullptr;
   m_activeClient = nullptr;
   m_activeAcceptsKeyboardFocusActivation = false;
+  m_cursorOffsetX = 0;
+  m_cursorOffsetY = 0;
   m_pendingEdit = {};
   m_commitSerial = 0;
   m_textInputVersion = 0;
@@ -197,6 +199,15 @@ void TextInputService::clearFocusedClient(TextInputClient* client) {
   m_activeAcceptsKeyboardFocusActivation = false;
   m_keyboardFocusParentSurface = nullptr;
   m_pendingEdit = {};
+}
+
+void TextInputService::setCursorRectangleOffset(std::int32_t x, std::int32_t y) {
+  if (m_cursorOffsetX == x && m_cursorOffsetY == y) {
+    return;
+  }
+  m_cursorOffsetX = x;
+  m_cursorOffsetY = y;
+  commitActiveState(TextInputChangeCause::Other);
 }
 
 void TextInputService::notifyClientStateChanged(TextInputClient* client, TextInputChangeCause cause) {
@@ -254,7 +265,9 @@ void TextInputService::handleEnter(wl_surface* surface) {
   m_enteredSurface = surface;
   m_pendingEdit = {};
   m_lastCommittedState.reset();
-  if (m_activeClient != nullptr && m_activeSurface == surface) {
+  if (m_activeClient != nullptr && activeSurfaceAcceptsTextInput()) {
+    // The keyboard focus surface can be the popup's parent while the active client lives on
+    // the popup; accept the parent's enter in that case too.
     enableActive(TextInputChangeCause::Other);
   }
 }
@@ -352,6 +365,14 @@ void TextInputService::commitActiveState(TextInputChangeCause cause) {
 
   const TextInputState state = m_activeClient->textInputState();
   const bool sendSurrounding = stateCanSendSurroundingText(state);
+  // Cursor rectangles are surface-local to the surface the compositor sent text-input enter for
+  // (the keyboard focus surface). Popup clients activated through their parent surface must
+  // translate popup-local coordinates into the parent surface's space.
+  const bool translateCursor =
+      m_enteredSurface != nullptr ? m_activeSurface != m_enteredSurface
+                                  : (m_keyboardFocusSurface != nullptr && m_activeSurface != m_keyboardFocusSurface);
+  const std::int32_t cursorOffsetX = translateCursor ? m_cursorOffsetX : 0;
+  const std::int32_t cursorOffsetY = translateCursor ? m_cursorOffsetY : 0;
 
   StateSignature signature;
   signature.sendSurrounding = sendSurrounding;
@@ -360,8 +381,8 @@ void TextInputService::commitActiveState(TextInputChangeCause cause) {
   signature.anchor = sendSurrounding ? state.anchor : 0;
   signature.contentHint = contentHintFor(state, m_textInputVersion);
   signature.contentPurpose = contentPurposeFor(state.purpose);
-  signature.rectX = clampProtocolInt(state.cursorRectX);
-  signature.rectY = clampProtocolInt(state.cursorRectY);
+  signature.rectX = clampProtocolInt(state.cursorRectX + cursorOffsetX);
+  signature.rectY = clampProtocolInt(state.cursorRectY + cursorOffsetY);
   signature.rectWidth = std::max<std::int32_t>(1, state.cursorRectWidth);
   signature.rectHeight = std::max<std::int32_t>(1, state.cursorRectHeight);
 

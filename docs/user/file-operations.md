@@ -61,7 +61,7 @@ Drop files on a folder, or anywhere in the destination pane to use the folder sh
 | `Alt` | Opens an action menu at the pointer |
 | none | Follows **Settings → General → When Dropping Files**: **Ask What to Do** (default), **Copy Here** or **Move Here** |
 
-The menu offers **Create Link Here** for native folders and within one mounted SFTP server. These are symbolic links, not copies. Cross-server links and SMB or WebDAV links are unavailable, see [network folders](network.md).
+The menu offers **Create Link Here** for native folders and within one mounted SFTP server. These are symbolic links, not copies. Cross-server links and SMB, WebDAV, NFS or FTP links are unavailable, see [network folders](network.md).
 
 With exactly one supported archive dropped on a native folder, **Extract Here** extracts into a new folder named after the archive. **Move into New Folder…** asks for a name, creates the folder and moves the files into it; the folder stays if the move fails. Dragging a folder into Places pins it. Dropping on Trash is covered in [trash](trash.md).
 

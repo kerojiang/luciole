@@ -1,6 +1,7 @@
 #include "fs/file_icon_source.h"
 
 #include "fs/gio_interop.h"
+#include "fs/smb_shares.h"
 
 #include <functional>
 
@@ -153,13 +154,27 @@ luciole::FileIconPool::getLocal(const char* name, GFileType type, const char* co
       special = &found->second;
     }
   }
+  // Native folders exported by a Samba usershare get the shared-folder icon, like a file manager's emblem.
+  bool exportedAsShare = false;
+  if (type == G_FILE_TYPE_DIRECTORY && name != nullptr) {
+    if (const auto parent = folder.nativePath()) {
+      std::string path = *parent;
+      if (!path.ends_with('/')) {
+        path.push_back('/');
+      }
+      path += name;
+      exportedAsShare = smbFolderShared(path);
+    }
+  }
   // GIO attaches an icon only to an entry whose content type it could determine.
   if (contentType == nullptr) {
     special = nullptr;
   }
   const auto build = [&] {
     GioPtr<GIcon> icon;
-    if (special != nullptr) {
+    if (exportedAsShare) {
+      icon.reset(g_themed_icon_new_with_default_fallbacks("folder-publicshare"));
+    } else if (special != nullptr) {
       icon.reset(
           special->fallbacks ? g_themed_icon_new_with_default_fallbacks(special->name)
                              : g_themed_icon_new(special->name)
@@ -173,7 +188,9 @@ luciole::FileIconPool::getLocal(const char* name, GFileType type, const char* co
     return build();
   }
   m_key.assign(type == G_FILE_TYPE_DIRECTORY ? "LD" : "LF");
-  if (special != nullptr) {
+  if (exportedAsShare) {
+    m_key.append("P");
+  } else if (special != nullptr) {
     m_key.append("S").append(special->name);
   } else if (contentType != nullptr) {
     m_key.append("T").append(contentType);

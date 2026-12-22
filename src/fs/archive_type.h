@@ -11,11 +11,13 @@
 namespace luciole {
   enum class ArchiveCompression { None, Gzip, Bzip2, Zstd, Xz };
   enum class ArchiveCompressionLevel : std::uint8_t { Fast, Balanced, Maximum };
-  enum class ArchiveFormat { Zip, Tar, TarGzip, TarBzip2, TarZstd, TarXz, SevenZip };
+  enum class ArchiveFormat { Zip, Tar, TarGzip, TarBzip2, TarZstd, TarXz, SevenZip, Rar };
   // Native outer-filter support; this never discovers or starts helper programs.
   bool archiveCompressionAvailable(ArchiveCompression compression);
   // A byte-split ZIP part named <name>.zip.NNN; only part 001 opens the set.
   std::optional<unsigned> splitZipPart(const Location& location);
+  // A RAR volume named <name>.partN.rar (N >= 1); every part opens the set, the reader resolves the rest.
+  std::optional<unsigned> rarPartVolume(std::string_view name);
   // mime is the provider's content type; empty when unknown.
   bool isSupportedArchive(const Location& location, std::string_view mime);
   // Blocking check for a native launch target. Only regular files can be browsed as archives.

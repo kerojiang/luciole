@@ -225,6 +225,10 @@ namespace {
     TEST_CHECK(
         transferLinkTarget(from("sftp://alice@host/a%20b%25%23"), from("sftp://alice@host:22/else")) == "/a b%#"
     );
+    TEST_CHECK(transferLinkTarget(from("ftps://host/a"), from("ftps://host:21/b")) == "/a");
+    TEST_CHECK(transferLinkTarget(from("ftpis://host/a"), from("ftpis://host:990/b")) == "/a");
+    TEST_CHECK(!transferLinkTarget(from("ftps://host/a"), from("ftp://host/b")));
+    TEST_CHECK(!transferLinkTarget(from("ftpis://host/a"), from("ftpis://host:21/b")));
     const auto source = from("sftp://alice@host/data");
     for (const auto& uri :
          {"sftp://bob@host/else", "sftp://host/else", "sftp://alice@other/else", "sftp://alice@host:2222/else",

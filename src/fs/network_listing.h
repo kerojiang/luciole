@@ -14,7 +14,8 @@ namespace luciole {
     bool loading = false;
     std::optional<FileError> warning;
   };
-  // On-demand Network provider: native WS-Discovery plus optional GVfs DNS-SD.
+  // On-demand Network provider: native WS-Discovery, optional GVfs DNS-SD and a bounded local
+  // IPv4 probe of standard file-server ports.
   // Never enumerates GVfs network:/// or wsdd:///, and never opens advertised shares.
   class NetworkListing {
   public:
