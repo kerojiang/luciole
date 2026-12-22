@@ -7,6 +7,7 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
+#include <csignal>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -15,7 +16,6 @@
 #include <filesystem>
 #include <glib.h>
 #include <poll.h>
-#include <signal.h>
 #include <string>
 #include <string_view>
 #include <sys/stat.h>
@@ -171,7 +171,11 @@ runpy.run_path(_script, run_name="__main__")
             out.push_back(script[i]);
             ++i;
           }
-          if (i < script.size() && script[i] != ';' && script[i] != '&' && script[i] != '|' && script[i] != ')'
+          if (i < script.size()
+              && script[i] != ';'
+              && script[i] != '&'
+              && script[i] != '|'
+              && script[i] != ')'
               && script[i] != '\n') {
             if (script[i] == '\'' || script[i] == '"') {
               const char quote = script[i++];
@@ -187,8 +191,12 @@ runpy.run_path(_script, run_name="__main__")
                 ++i;
               }
             } else {
-              while (i < script.size() && !std::isspace(static_cast<unsigned char>(script[i])) && script[i] != ';'
-                     && script[i] != '&' && script[i] != '|' && script[i] != ')') {
+              while (i < script.size()
+                     && !std::isspace(static_cast<unsigned char>(script[i]))
+                     && script[i] != ';'
+                     && script[i] != '&'
+                     && script[i] != '|'
+                     && script[i] != ')') {
                 ++i;
               }
             }
@@ -429,10 +437,9 @@ runpy.run_path(_script, run_name="__main__")
 
     void postToMain(std::function<void()> task) {
       auto* heap = new std::function<void()>(std::move(task));
-      g_main_context_invoke_full(
-          g_main_context_default(), G_PRIORITY_DEFAULT, &runPosted, heap,
-          [](gpointer data) { delete static_cast<std::function<void()>*>(data); }
-      );
+      g_main_context_invoke_full(g_main_context_default(), G_PRIORITY_DEFAULT, &runPosted, heap, [](gpointer data) {
+        delete static_cast<std::function<void()>*>(data);
+      });
     }
   } // namespace
 
@@ -448,7 +455,7 @@ runpy.run_path(_script, run_name="__main__")
     std::string out;
     out.reserve(script.size() + 2048);
     out += kDryRunPrelude;
-    out += "\n";
+    out += '\n';
     out += neutralizeBashWrites(script);
     return out;
   }
@@ -482,8 +489,7 @@ runpy.run_path(_script, run_name="__main__")
       return failure(i18n::tr("ai.error.invalid-working-dir", "path", workingDirectory));
     }
 
-    const std::string tempTemplate =
-        std::string("/tmp/luciole-ai-XXXXXX") + (language == "python" ? ".py" : ".sh");
+    const std::string tempTemplate = std::string("/tmp/luciole-ai-XXXXXX") + (language == "python" ? ".py" : ".sh");
     std::vector<char> templateBuffer(tempTemplate.begin(), tempTemplate.end());
     templateBuffer.push_back('\0');
     const int fd = ::mkstemps(templateBuffer.data(), language == "python" ? 3 : 3);
@@ -491,7 +497,8 @@ runpy.run_path(_script, run_name="__main__")
       return failure(i18n::tr("ai.error.temp-file", "detail", std::strerror(errno)));
     }
     TempScript temp{.path = std::string(templateBuffer.data())};
-    if (::fchmod(fd, S_IRWXU) != 0 || !writeAll(fd, language == "bash" ? (dryRun ? bashDryRunScript(script) : script) : script)) {
+    if (::fchmod(fd, S_IRWXU) != 0
+        || !writeAll(fd, language == "bash" ? (dryRun ? bashDryRunScript(script) : script) : script)) {
       const std::string detail = std::strerror(errno);
       ::close(fd);
       return failure(i18n::tr("ai.error.temp-file", "detail", detail));
@@ -530,10 +537,12 @@ runpy.run_path(_script, run_name="__main__")
   ) {
     auto handle = std::make_shared<AiExecutionHandle>();
     std::thread([handle, config, workingDirectory, language, script, dryRun, userConfirmed,
-                 callback = std::move(callback)]() mutable {
+                 callback = std::move(callback)] mutable {
       auto result = executeBlocking(config, workingDirectory, language, script, dryRun, userConfirmed, handle);
       if (callback) {
-        postToMain([callback = std::move(callback), result = std::move(result)]() mutable { callback(std::move(result)); });
+        postToMain([callback = std::move(callback), result = std::move(result)] mutable {
+          callback(std::move(result));
+        });
       }
     }).detach();
     return handle;

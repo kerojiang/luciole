@@ -3,18 +3,18 @@
 #include "ai/ai_types.h"
 #include "config/settings.h"
 
-#include <gio/gio.h>
-
 #include <expected>
 #include <filesystem>
 #include <functional>
+#include <gio/gio.h>
 #include <string>
 #include <string_view>
 
 namespace luciole::ai {
 
   // Parses the [ai] and [ai.safety] tables. Missing fields keep their defaults; wrong types are reported.
-  std::expected<AiConfig, std::string> parseAiConfig(std::string_view text, const std::string& sourceName = "config.toml");
+  std::expected<AiConfig, std::string>
+  parseAiConfig(std::string_view text, const std::string& sourceName = "config.toml");
 
   // Serializes `config` as the [ai] and [ai.safety] tables of config.toml.
   std::string serializeAiConfig(const AiConfig& config);
@@ -46,7 +46,8 @@ namespace luciole::ai {
     void startWatching();
     void stopWatching();
     void scheduleReload();
-    static void onMonitorChanged(GFileMonitor* monitor, GFile* file, GFile* other, GFileMonitorEvent event, gpointer data);
+    static void
+    onMonitorChanged(GFileMonitor* monitor, GFile* file, GFile* other, GFileMonitorEvent event, gpointer data);
     static gboolean onReloadTimeout(gpointer data);
 
     ConfigPaths m_paths;

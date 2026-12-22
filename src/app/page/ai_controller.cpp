@@ -176,8 +176,8 @@ void AiController::open(const std::string& instruction) {
   m_busy = false;
 
   auto root = std::make_unique<AiPanelDialog>(
-      [this](const std::string& value) { send(value); }, [this] { confirmExecution(); },
-      [this] { cancelExecution(); }, [this] { m_page.dismissPopup(); }
+      [this](const std::string& value) { send(value); }, [this] { confirmExecution(); }, [this] { cancelExecution(); },
+      [this] { m_page.dismissPopup(); }
   );
   auto* dialog = root.get();
   dialog->setContext(m_context.currentDirectory, m_context.selectedFiles);
@@ -349,9 +349,7 @@ void AiController::handleAction(const luciole::ai::AiAction& action, const std::
       m_dialog->addToolMessage(
           i18n::tr("ai.chat.tool.write-ok", "path", path, "bytes", static_cast<long>(action.content.size()))
       );
-      appendToolResult(
-          "写入文件：" + path + "\n状态：成功\n字节数：" + std::to_string(action.content.size())
-      );
+      appendToolResult("写入文件：" + path + "\n状态：成功\n字节数：" + std::to_string(action.content.size()));
       // Files may have changed: refresh the folder listing behind the dialog.
       m_page.browser().refresh();
     } else {
@@ -397,6 +395,7 @@ void AiController::handleScript(const luciole::ai::AiAction& action, const std::
   const auto config = m_config.config();
   const auto safety = luciole::ai::checkAiScript(action.script, config, m_context.currentDirectory);
   std::vector<std::string> lines;
+  lines.reserve(safety.warnings.size());
   for (const auto& warning : safety.warnings) {
     lines.push_back("⚠ " + warning);
   }
@@ -449,7 +448,7 @@ void AiController::executeScript(bool dryRun) {
   layoutPopup();
   m_execution = luciole::ai::AiExecutor::executeAsync(
       config, m_context.currentDirectory, m_activeScript.script.language, m_activeScript.script.script, dryRun, true,
-      [this, lifetime, serial, dryRun](luciole::ai::ExecutionResult result) {
+      [this, lifetime, serial, dryRun](const luciole::ai::ExecutionResult& result) {
         if (lifetime.expired() || serial != m_generation || m_dialog == nullptr) {
           return;
         }

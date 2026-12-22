@@ -5,9 +5,9 @@
 #include "ui/controls/button.h"
 #include "ui/controls/card_style.h"
 #include "ui/controls/input.h"
+#include "ui/controls/label.h"
 #include "ui/controls/select.h"
 #include "ui/controls/side_list_metrics.h"
-#include "ui/controls/label.h"
 #include "ui/controls/slider.h"
 #include "ui/controls/stepper.h"
 #include "ui/controls/toggle.h"
@@ -952,7 +952,7 @@ void SettingsDialog::addAiPage() {
       updateAi([](luciole::ai::AiConfig& config) { config.provider = "openai-compatible"; });
     });
     addAiRow(i18n::tr("settings.ai.provider.label"), i18n::tr("settings.ai.provider.hint"), std::move(control));
-    m_aiRows.push_back([select] { select->setSelectedIndexSilently(0); });
+    m_aiRows.emplace_back([select] { select->setSelectedIndexSilently(0); });
   }
 
   addAiInput(
@@ -986,7 +986,7 @@ void SettingsDialog::addAiPage() {
       updateAi([value](luciole::ai::AiConfig& config) { config.timeoutSeconds = value; });
     });
     addAiRow(i18n::tr("settings.ai.timeout.label"), i18n::tr("settings.ai.timeout.hint"), std::move(control));
-    m_aiRows.push_back([stepper, this] {
+    m_aiRows.emplace_back([stepper, this] {
       if (stepper->value() != m_ai.timeoutSeconds || !stepper->valueField()->inputArea()->focused()) {
         stepper->setValue(m_ai.timeoutSeconds);
       }
@@ -1022,7 +1022,7 @@ void SettingsDialog::addAiRow(const std::string& title, const std::string& subti
 
 void SettingsDialog::addAiInput(
     const std::string& title, const std::string& subtitle, const std::string& placeholder, bool password,
-    std::function<std::string(const luciole::ai::AiConfig&)> getter,
+    const std::function<std::string(const luciole::ai::AiConfig&)>& getter,
     std::function<void(luciole::ai::AiConfig&, const std::string&)> setter
 ) {
   auto control = std::make_unique<Input>();
@@ -1045,7 +1045,7 @@ void SettingsDialog::addAiInput(
   input->setOnSubmit([commit](const std::string&) { commit(); });
   input->setOnFocusLoss(commit);
   addAiRow(title, subtitle, std::move(control));
-  m_aiRows.push_back([this, input, getter] {
+  m_aiRows.emplace_back([this, input, getter] {
     if (!input->inputArea()->focused()) {
       input->setValue(getter(m_ai));
     }
@@ -1053,24 +1053,22 @@ void SettingsDialog::addAiInput(
 }
 
 void SettingsDialog::addAiToggle(
-    const std::string& title, const std::string& subtitle, std::function<bool(const luciole::ai::AiConfig&)> getter,
+    const std::string& title, const std::string& subtitle,
+    const std::function<bool(const luciole::ai::AiConfig&)>& getter,
     std::function<void(luciole::ai::AiConfig&, bool)> setter
 ) {
   Toggle* control = nullptr;
   auto row = ui::row(
       {.justify = FlexJustify::End, .width = 180.0F},
-      ui::toggle(
-          {.out = &control,
-           .onChange = [this, setter](bool value) {
-             updateAi([&setter, value](luciole::ai::AiConfig& config) { setter(config, value); });
-           }}
-      )
+      ui::toggle({.out = &control, .onChange = [this, setter](bool value) {
+                    updateAi([&setter, value](luciole::ai::AiConfig& config) { setter(config, value); });
+                  }})
   );
   addAiRow(title, subtitle, std::move(row));
-  m_aiRows.push_back([this, control, getter] { control->setCheckedImmediate(getter(m_ai)); });
+  m_aiRows.emplace_back([this, control, getter] { control->setCheckedImmediate(getter(m_ai)); });
 }
 
-void SettingsDialog::updateAi(std::function<void(luciole::ai::AiConfig&)> mutate) {
+void SettingsDialog::updateAi(const std::function<void(luciole::ai::AiConfig&)>& mutate) {
   luciole::ai::AiConfig next = m_ai;
   mutate(next);
   next.timeoutSeconds = std::clamp(next.timeoutSeconds, 1, 3600);
@@ -1089,7 +1087,7 @@ void SettingsDialog::updateAi(std::function<void(luciole::ai::AiConfig&)> mutate
     syncAi();
     return;
   }
-  m_ai = next;
+  m_ai = std::move(next);
   m_pendingStatus.clear();
   m_pendingStatusError = false;
   setStatus(i18n::tr("settings.ai.saved"), false);

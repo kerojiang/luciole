@@ -368,9 +368,9 @@ void TextInputService::commitActiveState(TextInputChangeCause cause) {
   // Cursor rectangles are surface-local to the surface the compositor sent text-input enter for
   // (the keyboard focus surface). Popup clients activated through their parent surface must
   // translate popup-local coordinates into the parent surface's space.
-  const bool translateCursor =
-      m_enteredSurface != nullptr ? m_activeSurface != m_enteredSurface
-                                  : (m_keyboardFocusSurface != nullptr && m_activeSurface != m_keyboardFocusSurface);
+  const bool translateCursor = m_enteredSurface != nullptr
+      ? m_activeSurface != m_enteredSurface
+      : (m_keyboardFocusSurface != nullptr && m_activeSurface != m_keyboardFocusSurface);
   const std::int32_t cursorOffsetX = translateCursor ? m_cursorOffsetX : 0;
   const std::int32_t cursorOffsetY = translateCursor ? m_cursorOffsetY : 0;
 

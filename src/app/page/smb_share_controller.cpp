@@ -12,10 +12,9 @@
 
 #include <filesystem>
 #include <functional>
+#include <glib.h>
 #include <thread>
 #include <utility>
-
-#include <glib.h>
 
 namespace {
   constexpr Logger kLog("smb-share");
@@ -28,10 +27,9 @@ namespace {
 
   void postToMain(std::function<void()> task) {
     auto* heap = new std::function<void()>(std::move(task));
-    g_main_context_invoke_full(
-        g_main_context_default(), G_PRIORITY_DEFAULT, &runPosted, heap,
-        [](gpointer data) { delete static_cast<std::function<void()>*>(data); }
-    );
+    g_main_context_invoke_full(g_main_context_default(), G_PRIORITY_DEFAULT, &runPosted, heap, [](gpointer data) {
+      delete static_cast<std::function<void()>*>(data);
+    });
   }
 } // namespace
 
@@ -120,8 +118,8 @@ std::string SmbShareController::submit(const luciole::SmbShareRequest& request) 
     const auto result = luciole::addSmbUsershare(request);
     postToMain([this, serial, lifetime, request, result] {
       kLog.info(
-          "submit callback ok={} error={} expired={} serial={}/{} dialog={}", result.ok, result.error, lifetime.expired(),
-          serial, m_generation, m_dialog != nullptr
+          "submit callback ok={} error={} expired={} serial={}/{} dialog={}", result.ok, result.error,
+          lifetime.expired(), serial, m_generation, m_dialog != nullptr
       );
       if (lifetime.expired() || serial != m_generation || m_dialog == nullptr) {
         return;
@@ -159,8 +157,8 @@ std::string SmbShareController::remove(const std::string& name) {
     const auto result = luciole::removeSmbUsershare(name);
     postToMain([this, serial, lifetime, name, result] {
       kLog.info(
-          "remove callback ok={} error={} expired={} serial={}/{} dialog={}", result.ok, result.error, lifetime.expired(),
-          serial, m_generation, m_dialog != nullptr
+          "remove callback ok={} error={} expired={} serial={}/{} dialog={}", result.ok, result.error,
+          lifetime.expired(), serial, m_generation, m_dialog != nullptr
       );
       if (lifetime.expired() || serial != m_generation || m_dialog == nullptr) {
         return;

@@ -275,11 +275,8 @@
       "base-url-empty": "base_url 为空。",
       "cancelled": "已取消。",
       "clipboard-unavailable": "剪贴板不可用。",
-      "config": "config.toml 配置错误：{detail}",
       "confirmation-required": "执行必须经过明确确认。",
       "disabled": "AI 助手未启用（请在 config.toml 的 [ai] 中设置 enabled = true）。",
-      "dry-run-required": "请先成功试运行后再确认执行。",
-      "empty-instruction": "请先输入任务描述。",
       "empty-response": "模型返回了空响应。",
       "empty-script": "模型返回中没有脚本。",
       "exec-failed": "无法启动脚本：{detail}",
@@ -290,7 +287,6 @@
       "model-empty": "model 为空。",
       "network": "网络错误：{detail}",
       "not-local": "AI 助手只能在本地文件夹中使用。",
-      "parse": "无法解析模型返回：{detail}",
       "parse-failed": "模型返回既不是合法 JSON，也不是脚本代码块。",
       "response-too-large": "模型响应超过 8 MiB 上限。",
       "temp-file": "无法创建临时脚本：{detail}",
@@ -321,14 +317,8 @@
       }
     },
     "status": {
-      "done": "脚本执行完成。",
-      "dry-run-failed": "试运行失败，执行已锁定。",
-      "dry-run-ok": "试运行完成。检查输出后再确认执行。",
       "dry-run-running": "正在试运行…",
-      "failed": "脚本执行失败，退出码 {code}。",
-      "generating": "正在生成脚本…",
-      "running": "正在执行脚本…",
-      "unsafe": "脚本未通过安全检查，已禁止执行。"
+      "running": "正在执行脚本…"
     },
     "chat": {
       "welcome": "可以和我对话，也可以让我读取、写入文件或试运行脚本。",
@@ -347,9 +337,7 @@
       "confirm-title": "AI 请求执行脚本：",
       "confirm-execute": "确认执行",
       "status": {
-        "ready": "就绪",
-        "thinking": "AI 正在思考，请稍候…",
-        "confirm": "AI 想要执行脚本，请确认执行或取消。"
+        "thinking": "AI 正在思考，请稍候…"
       },
       "tool": {
         "read-ok": "已读取 {path}（{bytes} 字节）",
@@ -869,7 +857,6 @@
     },
     "view": {
       "close": "关闭",
-      "document-failed": "无法读取文档。",
       "empty": "此文件夹为空。",
       "size-hint": "大小表示当前文件系统中实际占用的磁盘空间，硬链接不重复计入。",
       "title": "磁盘占用分析",

@@ -26,7 +26,9 @@ namespace {
   }
   bool davScheme(const Location& location) {
     const auto& uri = location.uri();
-    return uri.starts_with("dav:") || uri.starts_with("davs:") || uri.starts_with("dav+sd:")
+    return uri.starts_with("dav:")
+        || uri.starts_with("davs:")
+        || uri.starts_with("dav+sd:")
         || uri.starts_with("davs+sd:");
   }
 
@@ -81,8 +83,9 @@ namespace {
     const auto value = ph::info(location, token);
     if (readIsSymlink(value.get())
         || g_file_info_get_file_type(value.get()) != G_FILE_TYPE_DIRECTORY
-        || (!ftp && (!g_file_info_has_attribute(value.get(), G_FILE_ATTRIBUTE_UNIX_MODE)
-                    || (g_file_info_get_attribute_uint32(value.get(), G_FILE_ATTRIBUTE_UNIX_MODE) & 0777U) != 0700U))) {
+        || (!ftp
+            && (!g_file_info_has_attribute(value.get(), G_FILE_ATTRIBUTE_UNIX_MODE)
+                || (g_file_info_get_attribute_uint32(value.get(), G_FILE_ATTRIBUTE_UNIX_MODE) & 0777U) != 0700U))) {
       throwFileError(FileErrorKind::Unsupported, i18n::tr("transfer.remote-undo.no-private-storage"));
     }
   }
@@ -698,9 +701,8 @@ std::shared_ptr<const luciole::ProviderCopyEffect> luciole::ProviderCopyEffect::
   // FTP move undo needs a server-side history anchor (rename back on the same
   // server). Copy undo keeps its local /tmp history via prepare(). Force the
   // server-side path here regardless of the destination scheme's local policy.
-  auto effect = ftp
-      ? prepareWithStorage(destination, staged, budget, token, replacement, historyRoot, false)
-      : prepare(destination, staged, budget, token, replacement, historyRoot);
+  auto effect = ftp ? prepareWithStorage(destination, staged, budget, token, replacement, historyRoot, false)
+                    : prepare(destination, staged, budget, token, replacement, historyRoot);
   auto& storage = *effect->m_storage;
   if (storage.local || !sameContents(original, storage.tree)) {
     throwFileError(FileErrorKind::Changed, i18n::tr("transfer.remote-undo.source-differs"));

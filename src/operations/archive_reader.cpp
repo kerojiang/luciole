@@ -680,7 +680,7 @@ luciole::archive_work::Prepared luciole::archive_work::inspect(
   const ArchiveLocale locale;
   auto work = workFor(limits, cancel, progress);
   Reader reader(source, work, &passwords);
-  return {.stage = {}, .catalog = ::catalog(reader), .output = std::nullopt, .exported = {}};
+  return {.stage = {}, .catalog = ::catalog(reader), .output = std::nullopt, .exported = {}, .extraOutputs = {}};
 }
 luciole::archive_work::Prepared luciole::archive_work::extract(
     const Location& source, const Location& destination, const std::vector<std::string>& selected,
@@ -906,6 +906,7 @@ luciole::archive_work::Prepared luciole::archive_work::extract(
       .catalog = std::move(contents),
       .output = output,
       .expandedBytes = logicalBytes,
-      .exported = std::move(exported)
+      .exported = std::move(exported),
+      .extraOutputs = {}
   };
 }

@@ -39,13 +39,10 @@ namespace {
     }
     raw.push_back(nullptr);
     GError* error = nullptr;
-    const auto flags = static_cast<GSpawnFlags>(
-        G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL
-    );
-    if (!g_spawn_async(nullptr, raw.data(), nullptr, flags, nullptr, nullptr, nullptr, &error)) {
-      if (error) {
-        g_error_free(error);
-      }
+    const auto flags =
+        static_cast<GSpawnFlags>(G_SPAWN_SEARCH_PATH | G_SPAWN_STDOUT_TO_DEV_NULL | G_SPAWN_STDERR_TO_DEV_NULL);
+    if (!g_spawn_async(nullptr, raw.data(), nullptr, flags, nullptr, nullptr, nullptr, &error) && error) {
+      g_error_free(error);
     }
   }
 } // namespace
@@ -229,10 +226,7 @@ struct luciole::ArchiveService::State : std::enable_shared_from_this<State> {
     clean(std::move(paths));
     transferLifetime.reset();
     if (succeeded && (lastOperation == Operation::Compress || lastOperation == Operation::Extract)) {
-      notifyNoctalia(
-          i18n::tr("archive.type.label"),
-          i18n::tr("archive.status.complete")
-      );
+      notifyNoctalia(i18n::tr("archive.type.label"), i18n::tr("archive.status.complete"));
     }
   }
   // Publishes a successful job's output on the main thread.
@@ -264,9 +258,7 @@ struct luciole::ArchiveService::State : std::enable_shared_from_this<State> {
     phase = ArchivePhase::Transferring;
     transferLifetime = shared_from_this();
     std::vector<Location> publishSources{*prepared.output};
-    publishSources.insert(
-        publishSources.end(), prepared.extraOutputs.begin(), prepared.extraOutputs.end()
-    );
+    publishSources.insert(publishSources.end(), prepared.extraOutputs.begin(), prepared.extraOutputs.end());
     if (!transfers.start(
             {std::move(publishSources), Location::fromPath(target.parent_path().native()), TransferAction::Move, false}
         )) {

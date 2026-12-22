@@ -446,9 +446,7 @@ bool luciole::archiveEncryptionAvailable() {
   return zipEncryptionAvailable() || rarAvailable();
 }
 
-bool luciole::archiveCompressionLevelAvailable(ArchiveFormat format) {
-  return format != ArchiveFormat::Tar;
-}
+bool luciole::archiveCompressionLevelAvailable(ArchiveFormat format) { return format != ArchiveFormat::Tar; }
 
 std::optional<std::string> luciole::archivePasswordProblem(std::string_view password, ArchiveFormat format) {
   if (password.size() > 1024 || password.contains('\0')) {
@@ -510,7 +508,7 @@ luciole::archive_work::Prepared luciole::archive_work::compress(
   auto work = workFor(limits, cancel, progress);
   if (!passwords.values.empty()) {
     const bool encOk = format == ArchiveFormat::Zip ? zipEncryptionAvailable()
-                     : format == ArchiveFormat::Rar ? rarAvailable()
+        : format == ArchiveFormat::Rar              ? rarAvailable()
                                                     : false;
     if (!encOk) {
       throwFileError(FileErrorKind::Unsupported, i18n::tr("archive.writer.aes-unavailable"));
@@ -554,8 +552,8 @@ luciole::archive_work::Prepared luciole::archive_work::compress(
       }
     }
     const char* method = level == ArchiveCompressionLevel::Fast ? "-m0"
-                       : level == ArchiveCompressionLevel::Maximum ? "-m5"
-                                                                   : "-m3";
+        : level == ArchiveCompressionLevel::Maximum             ? "-m5"
+                                                                : "-m3";
     // Messages stay enabled (no -idq) so rar emits its percentage redraws and per-entry markers.
     // -ol stores symbolic links as links instead of following them, matching the native writers.
     std::vector<std::string> args{"rar", "a", "-y", "-ol", method};
@@ -580,7 +578,7 @@ luciole::archive_work::Prepared luciole::archive_work::compress(
       }
     }
     if (sameParent) {
-      args.push_back("-ep1");
+      args.emplace_back("-ep1");
       for (const auto& source : sources) {
         args.push_back(fs::path(native(source)).filename().native());
       }
@@ -646,9 +644,7 @@ luciole::archive_work::Prepared luciole::archive_work::compress(
     const bool exited = child.reaped && g_subprocess_get_if_exited(child.process.get());
     const int exitStatus = exited ? g_subprocess_get_exit_status(child.process.get()) : -1;
     if (!exited || exitStatus != 0) {
-      throwFileError(
-          FileErrorKind::Other, i18n::tr("archive.writer.rar-failed", "error", failureText(scanner.detail))
-      );
+      throwFileError(FileErrorKind::Other, i18n::tr("archive.writer.rar-failed", "error", failureText(scanner.detail)));
     }
     work.check();
     if (totalsKnown) {
@@ -663,9 +659,7 @@ luciole::archive_work::Prepared luciole::archive_work::compress(
         produced.push_back(Location::fromPath(entry.path().native()));
       }
     }
-    std::sort(produced.begin(), produced.end(), [](const Location& a, const Location& b) {
-      return a.uri() < b.uri();
-    });
+    std::ranges::sort(produced, [](const Location& a, const Location& b) { return a.uri() < b.uri(); });
     if (produced.empty()) {
       throwFileError(FileErrorKind::Other, i18n::tr("archive.writer.rar-failed", "error", "no archive produced"));
     }
@@ -702,6 +696,7 @@ luciole::archive_work::Prepared luciole::archive_work::compress(
       .catalog = {},
       .output = std::move(location),
       .expandedBytes = work.expanded,
-      .exported = {}
+      .exported = {},
+      .extraOutputs = {}
   };
 }

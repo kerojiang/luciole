@@ -34,14 +34,14 @@ namespace {
 
   ColorSpec statusDotColor(luciole::ai::AiStatusLevel level) {
     switch (level) {
-      case luciole::ai::AiStatusLevel::Ready:
-        return ColorSpec{.fixed = rgba(0.30F, 0.78F, 0.45F)};
-      case luciole::ai::AiStatusLevel::Busy:
-        return ColorSpec{.fixed = rgba(0.95F, 0.72F, 0.25F)};
-      case luciole::ai::AiStatusLevel::Error:
-        return ColorSpec{.fixed = rgba(0.90F, 0.32F, 0.34F)};
+    case luciole::ai::AiStatusLevel::Ready:
+      return ColorSpec{.role = std::nullopt, .fixed = rgba(0.30F, 0.78F, 0.45F)};
+    case luciole::ai::AiStatusLevel::Busy:
+      return ColorSpec{.role = std::nullopt, .fixed = rgba(0.95F, 0.72F, 0.25F)};
+    case luciole::ai::AiStatusLevel::Error:
+      return ColorSpec{.role = std::nullopt, .fixed = rgba(0.90F, 0.32F, 0.34F)};
     }
-    return ColorSpec{.fixed = rgba(0.30F, 0.78F, 0.45F)};
+    return ColorSpec{.role = std::nullopt, .fixed = rgba(0.30F, 0.78F, 0.45F)};
   }
 
   // Width available to text inside a bubble/card, so labels wrap at a fixed budget during the
@@ -62,7 +62,13 @@ namespace {
                box.setPadding(Style::spaceSm);
              }},
         ui::selectableLabel(
-            {.label = {.text = code, .fontSize = Style::fontSizeCaption, .fontFamily = "monospace", .maxWidth = labelMaxWidth, .maxLines = 0}}
+            {.label = {
+                 .text = code,
+                 .fontSize = Style::fontSizeCaption,
+                 .fontFamily = "monospace",
+                 .maxWidth = labelMaxWidth,
+                 .maxLines = 0
+             }}
         )
     );
   }
@@ -71,73 +77,81 @@ namespace {
   void addMarkdownBlocks(Flex* parent, const std::string& markdown, float maxWidth) {
     const auto blocks = parseAiMarkdown(markdown);
     if (blocks.empty()) {
-      parent->addChild(ui::label(
-          {.text = markdown,
-           .fontSize = Style::fontSizeBody,
-           .maxWidth = maxWidth,
-           .maxLines = 0,
-           .configure = [](Label& label) { label.setUseMarkup(false); }}
-      ));
+      parent->addChild(
+          ui::label(
+              {.text = markdown,
+               .fontSize = Style::fontSizeBody,
+               .maxWidth = maxWidth,
+               .maxLines = 0,
+               .configure = [](Label& label) { label.setUseMarkup(false); }}
+          )
+      );
       return;
     }
     for (const auto& block : blocks) {
       switch (block.kind) {
-        case AiMarkdownBlockKind::Heading: {
-          const float fontSize = block.level <= 1 ? 18.0F : (block.level == 2 ? Style::fontSizeTitle : 15.0F);
-          parent->addChild(ui::label(
-              {.text = inlineMarkdownToMarkup(block.text),
-               .fontSize = fontSize,
-               .fontWeight = FontWeight::SemiBold,
-               .maxWidth = maxWidth,
-               .maxLines = 0,
-               .configure = [](Label& label) { label.setUseMarkup(true); }}
-          ));
-          break;
-        }
-        case AiMarkdownBlockKind::Paragraph:
-        case AiMarkdownBlockKind::List:
-          parent->addChild(ui::label(
-              {.text = inlineMarkdownToMarkup(block.text),
-               .fontSize = Style::fontSizeBody,
-               .maxWidth = maxWidth,
-               .maxLines = 0,
-               .configure = [](Label& label) { label.setUseMarkup(true); }}
-          ));
-          break;
-        case AiMarkdownBlockKind::Quote: {
-          std::string markup;
-          std::size_t start = 0;
-          while (start <= block.text.size()) {
-            const auto newline = block.text.find('\n', start);
-            const std::string_view line = newline == std::string::npos
-                ? std::string_view(block.text).substr(start)
-                : std::string_view(block.text).substr(start, newline - start);
-            if (!markup.empty()) {
-              markup.push_back('\n');
-            }
-            markup += "▎ ";
-            markup += inlineMarkdownToMarkup(line);
-            if (newline == std::string::npos) {
-              break;
-            }
-            start = newline + 1;
+      case AiMarkdownBlockKind::Heading: {
+        const float fontSize = block.level <= 1 ? 18.0F : (block.level == 2 ? Style::fontSizeTitle : 15.0F);
+        parent->addChild(
+            ui::label(
+                {.text = inlineMarkdownToMarkup(block.text),
+                 .fontSize = fontSize,
+                 .fontWeight = FontWeight::SemiBold,
+                 .maxWidth = maxWidth,
+                 .maxLines = 0,
+                 .configure = [](Label& label) { label.setUseMarkup(true); }}
+            )
+        );
+        break;
+      }
+      case AiMarkdownBlockKind::Paragraph:
+      case AiMarkdownBlockKind::List:
+        parent->addChild(
+            ui::label(
+                {.text = inlineMarkdownToMarkup(block.text),
+                 .fontSize = Style::fontSizeBody,
+                 .maxWidth = maxWidth,
+                 .maxLines = 0,
+                 .configure = [](Label& label) { label.setUseMarkup(true); }}
+            )
+        );
+        break;
+      case AiMarkdownBlockKind::Quote: {
+        std::string markup;
+        std::size_t start = 0;
+        while (start <= block.text.size()) {
+          const auto newline = block.text.find('\n', start);
+          const std::string_view line = newline == std::string::npos
+              ? std::string_view(block.text).substr(start)
+              : std::string_view(block.text).substr(start, newline - start);
+          if (!markup.empty()) {
+            markup.push_back('\n');
           }
-          parent->addChild(ui::label(
-              {.text = markup,
-               .fontSize = Style::fontSizeBody,
-               .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-               .maxWidth = maxWidth,
-               .maxLines = 0,
-               .configure = [](Label& label) { label.setUseMarkup(true); }}
-          ));
-          break;
+          markup += "▎ ";
+          markup += inlineMarkdownToMarkup(line);
+          if (newline == std::string::npos) {
+            break;
+          }
+          start = newline + 1;
         }
-        case AiMarkdownBlockKind::Code:
-          parent->addChild(makeCodeCard(block.text, innerWidth(maxWidth)));
-          break;
-        case AiMarkdownBlockKind::Separator:
-          parent->addChild(ui::separator({}));
-          break;
+        parent->addChild(
+            ui::label(
+                {.text = markup,
+                 .fontSize = Style::fontSizeBody,
+                 .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+                 .maxWidth = maxWidth,
+                 .maxLines = 0,
+                 .configure = [](Label& label) { label.setUseMarkup(true); }}
+            )
+        );
+        break;
+      }
+      case AiMarkdownBlockKind::Code:
+        parent->addChild(makeCodeCard(block.text, innerWidth(maxWidth)));
+        break;
+      case AiMarkdownBlockKind::Separator:
+        parent->addChild(ui::separator({}));
+        break;
       }
     }
   }
@@ -155,57 +169,61 @@ AiPanelDialog::AiPanelDialog(
   const auto literal = [](Label& label) { label.setUseMarkup(false); };
   const auto captionColor = colorSpecFromRole(ColorRole::OnSurfaceVariant);
 
-  addChild(ui::column(
-      {.align = FlexAlign::Stretch, .gap = Style::spaceSm},
-      ui::row(
-          {.align = FlexAlign::Center, .gap = Style::spaceSm},
-          ui::glyph({.glyph = "sparkles", .color = colorSpecFromRole(ColorRole::Primary)}),
-          ui::label(
-              {.text = i18n::tr("ai.dialog.title"),
-               .fontSize = Style::fontSizeTitle,
-               .fontWeight = FontWeight::SemiBold,
-               .maxLines = 1,
-               .configure = literal}
+  addChild(
+      ui::column(
+          {.align = FlexAlign::Stretch, .gap = Style::spaceSm},
+          ui::row(
+              {.align = FlexAlign::Center, .gap = Style::spaceSm},
+              ui::glyph({.glyph = "sparkles", .color = colorSpecFromRole(ColorRole::Primary)}),
+              ui::label(
+                  {.text = i18n::tr("ai.dialog.title"),
+                   .fontSize = Style::fontSizeTitle,
+                   .fontWeight = FontWeight::SemiBold,
+                   .maxLines = 1,
+                   .configure = literal}
+              ),
+              ui::box(
+                  {.out = &m_statusDot,
+                   .fill = statusDotColor(luciole::ai::AiStatusLevel::Ready),
+                   .radius = 5.0F,
+                   .width = 10.0F,
+                   .height = 10.0F}
+              ),
+              ui::spacer(),
+              ui::button(
+                  {.glyph = "x",
+                   .glyphSize = Style::baseGlyphSize,
+                   .controlHeight = 24.0F,
+                   .variant = ButtonVariant::Ghost,
+                   .tooltip = i18n::tr("common.close"),
+                   .followsCloseButtons = true,
+                   .padding = Style::spaceXs,
+                   .width = 24.0F,
+                   .onClick =
+                       [this] {
+                         if (m_onClose) {
+                           m_onClose();
+                         }
+                       },
+                   .configure = [](
+                                    Button& button
+                                ) { button.inputArea()->setTabFocusKey(std::string(luciole::kDialogCloseFocusKey)); }}
+              )
           ),
-          ui::box(
-              {.out = &m_statusDot,
-               .fill = statusDotColor(luciole::ai::AiStatusLevel::Ready),
-               .radius = 5.0F,
-               .width = 10.0F,
-               .height = 10.0F}
-          ),
-          ui::spacer(),
-          ui::button(
-              {.glyph = "x",
-               .glyphSize = Style::baseGlyphSize,
-               .controlHeight = 24.0F,
-               .variant = ButtonVariant::Ghost,
-               .tooltip = i18n::tr("common.close"),
-               .followsCloseButtons = true,
-               .padding = Style::spaceXs,
-               .width = 24.0F,
-               .onClick =
-                   [this] {
-                     if (m_onClose) {
-                       m_onClose();
-                     }
-                   },
-               .configure = [](Button& button) {
-                 button.inputArea()->setTabFocusKey(std::string(luciole::kDialogCloseFocusKey));
-               }}
-          )
-      ),
-      ui::separator({})
-  ));
+          ui::separator({})
+      )
+  );
 
-  addChild(ui::label(
-      {.out = &m_context,
-       .fontSize = Style::fontSizeCaption,
-       .color = captionColor,
-       .maxLines = 1,
-       .ellipsize = TextEllipsize::Middle,
-       .configure = literal}
-  ));
+  addChild(
+      ui::label(
+          {.out = &m_context,
+           .fontSize = Style::fontSizeCaption,
+           .color = captionColor,
+           .maxLines = 1,
+           .ellipsize = TextEllipsize::Middle,
+           .configure = literal}
+      )
+  );
 
   auto scroll = ui::scrollView(
       {.out = &m_scroll, .viewportPaddingH = 0.0F, .viewportPaddingV = 0.0F, .height = 520.0F, .flexGrow = 0.0F}
@@ -218,81 +236,80 @@ AiPanelDialog::AiPanelDialog(
   scroll->content()->addChild(std::move(messages));
   addChild(std::move(scroll));
 
-  addChild(ui::row(
-      {.out = &m_confirmRow,
-       .align = FlexAlign::Center,
-       .gap = Style::spaceSm,
-       .paddingV = Style::spaceXs,
-       .paddingH = Style::spaceSm,
-       .fill = colorSpecFromRole(ColorRole::SurfaceContainerHigh),
-       .styleRadius = Style::radiusMd,
-       .visible = false,
-       .participatesInLayout = false},
-      ui::label(
-          {.out = &m_confirmLabel,
-           .text = i18n::tr("ai.chat.confirm-title"),
-           .fontSize = Style::fontSizeCaption,
-           .maxLines = 0,
-           .flexGrow = 1.0F,
-           .configure = literal}
-      ),
-      ui::button(
-          {.out = &m_cancelExecute,
-           .text = i18n::tr("common.cancel"),
-           .variant = ButtonVariant::Default,
-           .onClick =
-               [this] {
-                 if (m_onCancelExecute) {
-                   m_onCancelExecute();
-                 }
-               }}
-      ),
-      ui::button(
-          {.out = &m_confirmExecute,
-           .text = i18n::tr("ai.chat.confirm-execute"),
-           .glyph = "check",
-           .variant = ButtonVariant::Primary,
-           .onClick =
-               [this] {
+  addChild(
+      ui::row(
+          {.out = &m_confirmRow,
+           .align = FlexAlign::Center,
+           .gap = Style::spaceSm,
+           .paddingV = Style::spaceXs,
+           .paddingH = Style::spaceSm,
+           .fill = colorSpecFromRole(ColorRole::SurfaceContainerHigh),
+           .styleRadius = Style::radiusMd,
+           .visible = false,
+           .participatesInLayout = false},
+          ui::label(
+              {.out = &m_confirmLabel,
+               .text = i18n::tr("ai.chat.confirm-title"),
+               .fontSize = Style::fontSizeCaption,
+               .maxLines = 0,
+               .flexGrow = 1.0F,
+               .configure = literal}
+          ),
+          ui::button(
+              {.out = &m_cancelExecute,
+               .text = i18n::tr("common.cancel"),
+               .variant = ButtonVariant::Default,
+               .onClick =
+                   [this] {
+                     if (m_onCancelExecute) {
+                       m_onCancelExecute();
+                     }
+                   }}
+          ),
+          ui::button(
+              {.out = &m_confirmExecute,
+               .text = i18n::tr("ai.chat.confirm-execute"),
+               .glyph = "check",
+               .variant = ButtonVariant::Primary,
+               .onClick = [this] {
                  if (m_onConfirmExecute) {
                    m_onConfirmExecute();
                  }
                }}
+          )
       )
-  ));
+  );
 
-  addChild(ui::row(
-      {.align = FlexAlign::Center, .gap = Style::spaceSm},
-      ui::input(
-          {.out = &m_input,
-           .placeholder = i18n::tr("ai.chat.input-placeholder"),
-           .height = 84.0F,
-           .flexGrow = 1.0F,
-           .onChange =
-               [this](const std::string& text) {
-                 m_hasInputText = !trimmed(text).empty();
-                 updateSendEnabled();
-               },
-           .onSubmit =
-               [this](const std::string&) {
-                 submitInput();
-               },
-           .configure =
-               [](Input& input) {
-                 input.setMultiline(true);
-                 input.setSubmitOnEnter(true);
-               }}
-      ),
-      ui::button(
-          {.out = &m_send,
-           .text = i18n::tr("ai.chat.send"),
-           .glyph = "send",
-           .enabled = false,
-           .variant = ButtonVariant::Primary,
-           .onClick = [this] { submitInput(); }}
+  addChild(
+      ui::row(
+          {.align = FlexAlign::Center, .gap = Style::spaceSm},
+          ui::input(
+              {.out = &m_input,
+               .placeholder = i18n::tr("ai.chat.input-placeholder"),
+               .height = 84.0F,
+               .flexGrow = 1.0F,
+               .onChange =
+                   [this](const std::string& text) {
+                     m_hasInputText = !trimmed(text).empty();
+                     updateSendEnabled();
+                   },
+               .onSubmit = [this](const std::string&) { submitInput(); },
+               .configure =
+                   [](Input& input) {
+                     input.setMultiline(true);
+                     input.setSubmitOnEnter(true);
+                   }}
+          ),
+          ui::button(
+              {.out = &m_send,
+               .text = i18n::tr("ai.chat.send"),
+               .glyph = "send",
+               .enabled = false,
+               .variant = ButtonVariant::Primary,
+               .onClick = [this] { submitInput(); }}
+          )
       )
-  ));
-
+  );
 }
 
 void AiPanelDialog::submitInput() {
@@ -326,9 +343,7 @@ Flex* AiPanelDialog::addBubbleRow(FlexJustify justify, ColorSpec fill, float max
        .styleRadius = Style::radiusMd,
        .maxWidth = maxWidth}
   );
-  auto row = ui::row(
-      {.align = FlexAlign::Center, .justify = justify, .gap = Style::spaceSm}, std::move(bubbleNode)
-  );
+  auto row = ui::row({.align = FlexAlign::Center, .justify = justify, .gap = Style::spaceSm}, std::move(bubbleNode));
   m_messages->addChild(std::move(row));
   return bubble;
 }
@@ -368,24 +383,23 @@ void AiPanelDialog::setContext(const std::string& directory, const std::vector<s
 }
 
 void AiPanelDialog::addUserMessage(const std::string& text) {
-  auto* bubble = addBubbleRow(
-      FlexJustify::End, colorSpecFromRole(ColorRole::PrimaryContainer), 600.0F, Style::spaceSm
+  auto* bubble = addBubbleRow(FlexJustify::End, colorSpecFromRole(ColorRole::PrimaryContainer), 600.0F, Style::spaceSm);
+  bubble->addChild(
+      ui::label(
+          {.text = text,
+           .fontSize = Style::fontSizeBody,
+           .color = colorSpecFromRole(ColorRole::OnPrimaryContainer),
+           .maxWidth = innerWidth(600.0F),
+           .maxLines = 0,
+           .configure = [](Label& label) { label.setUseMarkup(false); }}
+      )
   );
-  bubble->addChild(ui::label(
-      {.text = text,
-       .fontSize = Style::fontSizeBody,
-       .color = colorSpecFromRole(ColorRole::OnPrimaryContainer),
-       .maxWidth = innerWidth(600.0F),
-       .maxLines = 0,
-       .configure = [](Label& label) { label.setUseMarkup(false); }}
-  ));
   layoutChanged();
 }
 
 void AiPanelDialog::addAssistantMessage(const std::string& text) {
-  auto* bubble = addBubbleRow(
-      FlexJustify::Start, colorSpecFromRole(ColorRole::SurfaceContainerHigh), 640.0F, Style::spaceSm
-  );
+  auto* bubble =
+      addBubbleRow(FlexJustify::Start, colorSpecFromRole(ColorRole::SurfaceContainerHigh), 640.0F, Style::spaceSm);
   addMarkdownBlocks(bubble, text, innerWidth(640.0F));
   layoutChanged();
 }
@@ -408,62 +422,70 @@ void AiPanelDialog::addToolMessage(const std::string& text, bool error) {
 }
 
 void AiPanelDialog::addScriptMessage(const luciole::ai::AiScriptResult& script, bool copied) {
-  auto* bubble = addBubbleRow(
-      FlexJustify::Start, colorSpecFromRole(ColorRole::SurfaceContainerHigh), 680.0F, Style::spaceSm
-  );
+  auto* bubble =
+      addBubbleRow(FlexJustify::Start, colorSpecFromRole(ColorRole::SurfaceContainerHigh), 680.0F, Style::spaceSm);
   const auto captionColor = colorSpecFromRole(ColorRole::OnSurfaceVariant);
   const float contentWidth = innerWidth(680.0F);
   const std::string meta = i18n::tr("ai.chat.script-meta", "language", script.language, "risk", script.riskLevel);
   if (copied) {
-    auto* header = bubble->addChild(ui::row(
-        {.align = FlexAlign::Center, .gap = Style::spaceSm},
-        ui::label({.text = meta, .fontSize = Style::fontSizeCaption, .color = captionColor, .flexGrow = 1.0F}),
-        ui::label(
-            {.text = i18n::tr("ai.chat.copied"),
-             .fontSize = Style::fontSizeCaption,
-             .color = colorSpecFromRole(ColorRole::Primary)}
+    auto* header = bubble->addChild(
+        ui::row(
+            {.align = FlexAlign::Center, .gap = Style::spaceSm},
+            ui::label({.text = meta, .fontSize = Style::fontSizeCaption, .color = captionColor, .flexGrow = 1.0F}),
+            ui::label(
+                {.text = i18n::tr("ai.chat.copied"),
+                 .fontSize = Style::fontSizeCaption,
+                 .color = colorSpecFromRole(ColorRole::Primary)}
+            )
         )
-    ));
+    );
     (void)header;
   } else {
     bubble->addChild(ui::label({.text = meta, .fontSize = Style::fontSizeCaption, .color = captionColor}));
   }
   if (!script.explanation.empty()) {
-    bubble->addChild(ui::label(
-        {.text = script.explanation,
-         .fontSize = Style::fontSizeBody,
-         .maxWidth = contentWidth,
-         .maxLines = 0,
-         .configure = [](Label& label) { label.setUseMarkup(false); }}
-    ));
+    bubble->addChild(
+        ui::label(
+            {.text = script.explanation,
+             .fontSize = Style::fontSizeBody,
+             .maxWidth = contentWidth,
+             .maxLines = 0,
+             .configure = [](Label& label) { label.setUseMarkup(false); }}
+        )
+    );
   }
   bubble->addChild(makeCodeCard(script.script, innerWidth(contentWidth)));
   layoutChanged();
 }
 
 void AiPanelDialog::addExecutionMessage(bool dryRun, const luciole::ai::ExecutionResult& result) {
-  auto* bubble = addBubbleRow(
-      FlexJustify::Start, colorSpecFromRole(ColorRole::SurfaceContainerHigh), 680.0F, Style::spaceSm
-  );
+  auto* bubble =
+      addBubbleRow(FlexJustify::Start, colorSpecFromRole(ColorRole::SurfaceContainerHigh), 680.0F, Style::spaceSm);
   const auto captionColor = colorSpecFromRole(ColorRole::OnSurfaceVariant);
   std::string title = i18n::tr(dryRun ? "ai.chat.dry-run-title" : "ai.chat.exec-title");
   title += " · ";
   title += i18n::tr("ai.chat.exit-code", "code", result.exitCode);
   if (result.timedOut) {
-    title += " ";
+    title += ' ';
     title += i18n::tr("ai.chat.timed-out");
   }
   if (result.cancelled) {
-    title += " ";
+    title += ' ';
     title += i18n::tr("ai.chat.cancelled");
   }
-  bubble->addChild(ui::label(
-      {.text = title, .fontSize = Style::fontSizeCaption, .color = captionColor, .maxWidth = innerWidth(680.0F), .maxLines = 0}
-  ));
+  bubble->addChild(
+      ui::label(
+          {.text = title,
+           .fontSize = Style::fontSizeCaption,
+           .color = captionColor,
+           .maxWidth = innerWidth(680.0F),
+           .maxLines = 0}
+      )
+  );
   std::string output = result.stdoutText;
   if (!result.stderrText.empty()) {
     if (!output.empty()) {
-      output += "\n";
+      output += '\n';
     }
     output += result.stderrText;
   }
@@ -511,11 +533,7 @@ void AiPanelDialog::showThinking(bool busy, std::string_view hint) {
   }
   if (m_thinkingRow == nullptr) {
     auto row = ui::row(
-        {.out = &m_thinkingRow,
-         .align = FlexAlign::Center,
-         .gap = Style::spaceSm,
-         .paddingV = 4.0F,
-         .paddingH = 4.0F},
+        {.out = &m_thinkingRow, .align = FlexAlign::Center, .gap = Style::spaceSm, .paddingV = 4.0F, .paddingH = 4.0F},
         ui::spinner(
             {.out = &m_thinkingSpinner,
              .color = colorSpecFromRole(ColorRole::Primary),

@@ -156,7 +156,7 @@ std::unique_ptr<Flex> LocationBarController::buildSearchArea() {
            .flexGrow = 1.0F,
            .onChange = [this](const std::string& text) { changeNameFilter(text); },
            .onSubmit =
-               [this](const std::string& text) {
+               [this](const std::string&) {
                  if (m_filterInput->composing()) {
                    return;
                  }

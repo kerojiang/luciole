@@ -12,7 +12,8 @@ namespace {
   using luciole::readSmbSharesFromDirectory;
 
   void testParse() {
-    const std::string contents = "[share]\npath=/home/jie/share/\ncomment=My files\nusershare_acl=S-1-1-0:F,\nguest_ok=n\n";
+    const std::string contents =
+        "[share]\npath=/home/jie/share/\ncomment=My files\nusershare_acl=S-1-1-0:F,\nguest_ok=n\n";
     const auto share = parseSmbShareFile("share", contents);
     TEST_CHECK(share.name == "share");
     TEST_CHECK(share.path == "/home/jie/share");

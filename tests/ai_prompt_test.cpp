@@ -9,9 +9,7 @@ namespace {
   using luciole::ai::AiRequestContext;
   using luciole::ai::buildAiSystemPrompt;
 
-  bool contains(const std::string& text, std::string_view needle) {
-    return text.find(needle) != std::string::npos;
-  }
+  bool contains(const std::string& text, std::string_view needle) { return text.contains(needle); }
 
   void testSystemPrompt() {
     AiConfig config;

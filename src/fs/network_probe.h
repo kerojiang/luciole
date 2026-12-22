@@ -39,8 +39,7 @@ namespace luciole {
     bool webDavResponse(std::string_view headers);
     // Parse a MOUNT EXPORT reply (program 100005, procedure 5) into export paths. version3 selects
     // the v3 status prefix. Exposed for tests.
-    std::vector<std::string>
-    parseMountExports(std::span<const unsigned char> reply, std::uint32_t xid, bool version3);
+    std::vector<std::string> parseMountExports(std::span<const unsigned char> reply, std::uint32_t xid, bool version3);
     // Probe the local IPv4 network for standard file-server ports. Runs on a worker thread and
     // stops early when token is cancelled.
     std::vector<ProbeService> scan(const CancelToken& token);

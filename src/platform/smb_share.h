@@ -42,12 +42,10 @@ namespace luciole {
   bool probeSmbGuestsAllowed(std::chrono::milliseconds timeout = std::chrono::seconds(5));
 
   // Runs `net usershare add ...` and blocks until it exits or the timeout (default 10 s) expires.
-  SmbShareResult addSmbUsershare(
-      const SmbShareRequest& request, std::chrono::milliseconds timeout = std::chrono::seconds(10)
-  );
+  SmbShareResult
+  addSmbUsershare(const SmbShareRequest& request, std::chrono::milliseconds timeout = std::chrono::seconds(10));
 
   // Runs `net usershare delete <name>` and blocks until it exits or the timeout (default 10 s) expires.
-  SmbShareResult removeSmbUsershare(
-      std::string_view name, std::chrono::milliseconds timeout = std::chrono::seconds(10)
-  );
+  SmbShareResult
+  removeSmbUsershare(std::string_view name, std::chrono::milliseconds timeout = std::chrono::seconds(10));
 } // namespace luciole

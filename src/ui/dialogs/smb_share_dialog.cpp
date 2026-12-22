@@ -58,21 +58,15 @@ SmbShareDialog::SmbShareDialog(
   auto body = ui::column({.align = FlexAlign::Stretch, .gap = Style::spaceSm});
   body->addChild(
       ui::row(
-          {.align = FlexAlign::Center, .gap = Style::spaceSm},
-          fieldLabel(i18n::tr("smb.share.field.folder")),
+          {.align = FlexAlign::Center, .gap = Style::spaceSm}, fieldLabel(i18n::tr("smb.share.field.folder")),
           ui::label(
-              {.text = m_folder,
-               .maxLines = 1,
-               .ellipsize = TextEllipsize::End,
-               .flexGrow = 1.0F,
-               .configure = plain}
+              {.text = m_folder, .maxLines = 1, .ellipsize = TextEllipsize::End, .flexGrow = 1.0F, .configure = plain}
           )
       )
   );
   body->addChild(
       ui::row(
-          {.align = FlexAlign::Center, .gap = Style::spaceSm},
-          fieldLabel(i18n::tr("smb.share.field.name")),
+          {.align = FlexAlign::Center, .gap = Style::spaceSm}, fieldLabel(i18n::tr("smb.share.field.name")),
           ui::input(
               {.out = &m_name,
                .value = existing ? existing->name : defaultShareName(m_folder),
@@ -83,8 +77,7 @@ SmbShareDialog::SmbShareDialog(
   );
   body->addChild(
       ui::row(
-          {.align = FlexAlign::Center, .gap = Style::spaceSm},
-          fieldLabel(i18n::tr("smb.share.field.comment")),
+          {.align = FlexAlign::Center, .gap = Style::spaceSm}, fieldLabel(i18n::tr("smb.share.field.comment")),
           ui::input(
               {.out = &m_comment,
                .value = existing ? existing->comment : std::string{},
@@ -97,18 +90,14 @@ SmbShareDialog::SmbShareDialog(
       ui::row(
           {.align = FlexAlign::Center, .gap = Style::spaceSm},
           ui::checkbox({.out = &m_writable, .checked = existing.has_value() && existing->writable}),
-          ui::label(
-              {.text = i18n::tr("smb.share.option.writable"), .flexGrow = 1.0F, .configure = plain}
-          )
+          ui::label({.text = i18n::tr("smb.share.option.writable"), .flexGrow = 1.0F, .configure = plain})
       )
   );
   body->addChild(
       ui::row(
           {.align = FlexAlign::Center, .gap = Style::spaceSm},
           ui::checkbox({.out = &m_guest, .checked = existing.has_value() && existing->guest, .enabled = false}),
-          ui::label(
-              {.text = i18n::tr("smb.share.option.guest"), .flexGrow = 1.0F, .configure = plain}
-          )
+          ui::label({.text = i18n::tr("smb.share.option.guest"), .flexGrow = 1.0F, .configure = plain})
       )
   );
   // nemo-share's tooltip, shown inline while the server does not allow guest shares.
@@ -135,12 +124,7 @@ SmbShareDialog::SmbShareDialog(
     );
   }
   body->addChild(
-      ui::label(
-          {.out = &m_error,
-           .color = colorSpecFromRole(ColorRole::Error),
-           .maxLines = 3,
-           .configure = plain}
-      )
+      ui::label({.out = &m_error, .color = colorSpecFromRole(ColorRole::Error), .maxLines = 3, .configure = plain})
   );
   addChild(std::move(body));
 
@@ -177,8 +161,7 @@ SmbShareDialog::SmbShareDialog(
       )
   );
   addChild(std::move(footer));
-  m_busyMessage =
-      existing ? i18n::tr("smb.share.status.updating") : i18n::tr("smb.share.status.creating");
+  m_busyMessage = existing ? i18n::tr("smb.share.status.updating") : i18n::tr("smb.share.status.creating");
 }
 
 InputArea* SmbShareDialog::focusArea() const { return m_name != nullptr ? m_name->inputArea() : nullptr; }

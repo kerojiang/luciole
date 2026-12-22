@@ -1,9 +1,9 @@
 #include "thumbnails/preview_service.h"
 
 #include "fs/entry_access.h"
-#include "thumbnails/document_preview.h"
 #include "fs/gio_interop.h"
 #include "i18n/i18n.h"
+#include "thumbnails/document_preview.h"
 
 #include <algorithm>
 #include <array>
@@ -42,7 +42,7 @@ namespace {
     // The preview is ready: it has text, or the file is empty.
     bool shown = false;
     std::shared_ptr<const std::vector<luciole::PreviewHighlightSpan>> highlights = nullptr;
-    std::shared_ptr<const luciole::FileIconImage> image;
+    std::shared_ptr<const luciole::FileIconImage> image = nullptr;
   };
   TextResult readText(const luciole::DirectoryEntry& entry, GCancellable* cancel) {
     using namespace luciole;
@@ -450,8 +450,7 @@ void luciole::PreviewService::show(
     return;
   }
   if (unchanged
-      && (textual || pixels == m_state->pixels
-          || (pixels < m_state->pixels && !m_state->view.imageUpgradeFailed))) {
+      && (textual || pixels == m_state->pixels || (pixels < m_state->pixels && !m_state->view.imageUpgradeFailed))) {
     if (prepared && prepared->pixels && (!m_state->view.image || !m_state->view.image->pixels)) {
       m_state->view.image = std::move(prepared);
       m_state->view.status = PreviewStatus::Ready;

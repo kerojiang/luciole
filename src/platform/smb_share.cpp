@@ -21,7 +21,8 @@ namespace {
   constexpr int kPollIntervalMs = 50;
 
   std::string_view trimView(std::string_view text) {
-    while (!text.empty() && (text.front() == ' ' || text.front() == '\t' || text.front() == '\r' || text.front() == '\n')) {
+    while (!text.empty()
+           && (text.front() == ' ' || text.front() == '\t' || text.front() == '\r' || text.front() == '\n')) {
       text.remove_prefix(1);
     }
     while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\r' || text.back() == '\n')) {
@@ -235,7 +236,7 @@ namespace luciole {
     }
     static constexpr std::string_view kForbidden = "/\\:*?\"<>|";
     for (const char c : trimmedName) {
-      if (kForbidden.find(c) != std::string_view::npos) {
+      if (kForbidden.contains(c)) {
         return i18n::tr("smb.share.error.invalid-character", "character", std::string(1, c));
       }
     }
@@ -261,8 +262,7 @@ namespace luciole {
       const std::size_t newline = testparmOutput.find('\n');
       const std::string_view line =
           newline == std::string_view::npos ? testparmOutput : testparmOutput.substr(0, newline);
-      testparmOutput =
-          newline == std::string_view::npos ? std::string_view{} : testparmOutput.substr(newline + 1);
+      testparmOutput = newline == std::string_view::npos ? std::string_view{} : testparmOutput.substr(newline + 1);
       const std::string_view trimmedLine = trimView(line);
       if (trimmedLine.empty() || trimmedLine.front() == '#' || trimmedLine.front() == ';') {
         continue;

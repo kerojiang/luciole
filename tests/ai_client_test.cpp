@@ -8,9 +8,7 @@ namespace {
   using luciole::ai::AiClient;
   using luciole::ai::AiConfig;
 
-  bool contains(const std::string& text, std::string_view needle) {
-    return text.find(needle) != std::string::npos;
-  }
+  bool contains(const std::string& text, std::string_view needle) { return text.contains(needle); }
 
   AiConfig localConfig() {
     AiConfig config;

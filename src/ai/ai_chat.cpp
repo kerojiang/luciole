@@ -8,13 +8,12 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <vector>
-
-#include <nlohmann/json.hpp>
 
 namespace luciole::ai {
   namespace {
@@ -73,7 +72,7 @@ namespace luciole::ai {
         if (close == std::string_view::npos) {
           break;
         }
-        const std::string body(text.substr(lineEnd + 1, close - (lineEnd + 1)));
+        std::string body(text.substr(lineEnd + 1, close - (lineEnd + 1)));
         if (tag == "json" || tag == "jsonc") {
           return body;
         }
@@ -344,7 +343,7 @@ namespace luciole::ai {
 
   std::string resolveAiPath(const std::string& currentDirectory, std::string_view path) {
     std::string cleaned(trimView(path));
-    if (cleaned == "~" || cleaned.rfind("~/", 0) == 0) {
+    if (cleaned == "~" || cleaned.starts_with("~/")) {
       const char* home = std::getenv("HOME");
       if (home != nullptr && *home != '\0') {
         cleaned = std::string(home) + cleaned.substr(1);
@@ -374,15 +373,15 @@ namespace luciole::ai {
     if (!in) {
       return {.ok = false, .text = i18n::tr("ai.tool.error-io")};
     }
-    const std::size_t toRead = static_cast<std::size_t>(std::min<std::uintmax_t>(size, maxBytes));
+    const auto toRead = static_cast<std::size_t>(std::min<std::uintmax_t>(size, maxBytes));
     std::string content(toRead, '\0');
     in.read(content.data(), static_cast<std::streamsize>(toRead));
     content.resize(static_cast<std::size_t>(in.gcount()));
-    if (content.find('\0') != std::string::npos) {
+    if (content.contains('\0')) {
       return {.ok = false, .text = i18n::tr("ai.tool.error-binary")};
     }
     if (size > maxBytes) {
-      content += "\n";
+      content += '\n';
       content += i18n::tr("ai.tool.truncated", "bytes", static_cast<long>(maxBytes));
     }
     return {.ok = true, .text = std::move(content)};
@@ -428,7 +427,7 @@ namespace luciole::ai {
       const bool directory = it->is_directory(entryEc);
       std::string name = it->path().filename().string();
       if (directory) {
-        name += "/";
+        name += '/';
       }
       names.push_back(std::move(name));
     }
@@ -439,13 +438,13 @@ namespace luciole::ai {
     std::string text;
     for (std::size_t i = 0; i < names.size() && i < maxEntries; ++i) {
       if (!text.empty()) {
-        text += "\n";
+        text += '\n';
       }
       text += names[i];
     }
     if (names.size() > maxEntries) {
       if (!text.empty()) {
-        text += "\n";
+        text += '\n';
       }
       text += "…";
     }

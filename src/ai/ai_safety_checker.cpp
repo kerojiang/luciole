@@ -68,8 +68,13 @@ namespace luciole::ai {
       };
       for (std::size_t i = 0; i < script.size(); ++i) {
         const char c = script[i];
-        if (c == '#' && !inWord && (i == 0 || std::isspace(static_cast<unsigned char>(script[i - 1]))
-                                    || script[i - 1] == ';' || script[i - 1] == '|' || script[i - 1] == '&')) {
+        if (c == '#'
+            && !inWord
+            && (i == 0
+                || std::isspace(static_cast<unsigned char>(script[i - 1]))
+                || script[i - 1] == ';'
+                || script[i - 1] == '|'
+                || script[i - 1] == '&')) {
           while (i < script.size() && script[i] != '\n') {
             ++i;
           }
@@ -194,12 +199,12 @@ namespace luciole::ai {
       if (eq == std::string::npos || eq == 0) {
         return false;
       }
-      if (!(std::isalpha(static_cast<unsigned char>(word[0])) || word[0] == '_')) {
+      if (!std::isalpha(static_cast<unsigned char>(word[0])) && word[0] != '_') {
         return false;
       }
       for (std::size_t i = 1; i < eq; ++i) {
         const char c = word[i];
-        if (!(std::isalnum(static_cast<unsigned char>(c)) || c == '_')) {
+        if (!std::isalnum(static_cast<unsigned char>(c)) && c != '_') {
           return false;
         }
       }
@@ -219,8 +224,8 @@ namespace luciole::ai {
 
     std::vector<std::string> extractBashCommands(const std::string& script) {
       static const std::unordered_set<std::string> keywords{
-          "if", "then", "elif", "else", "fi", "while", "until", "do", "done", "for", "in", "case", "esac",
-          "select", "function", "time", "coproc", "{", "}", "!", "]]",
+          "if",   "then", "elif",   "else",     "fi",   "while",  "until", "do", "done", "for", "in",
+          "case", "esac", "select", "function", "time", "coproc", "{",     "}",  "!",    "]]",
       };
       static const std::unordered_set<std::string> skipRemainder{"for", "case", "select", "function", "in"};
       // Functions defined in the script itself may be called like builtins: "name() {" or "function name {".
@@ -234,8 +239,7 @@ namespace luciole::ai {
       }
       std::vector<std::string> commands;
       for (const auto& segment : splitBashSegments(script)) {
-        for (std::size_t i = 0; i < segment.size(); ++i) {
-          const std::string& token = segment[i];
+        for (const auto& token : segment) {
           if (token.empty() || isAssignmentWord(token) || isRedirectionWord(token)) {
             continue;
           }
@@ -272,8 +276,8 @@ namespace luciole::ai {
     // 返回一个 Bash 片段中实际作为命令的 token 下标（跳过变量赋值、重定向与 shell 关键字）。
     std::size_t commandTokenIndex(const std::vector<std::string>& segment) {
       static const std::unordered_set<std::string> keywords{
-          "if", "then", "elif", "else", "fi", "while", "until", "do", "done", "for", "in", "case", "esac",
-          "select", "function", "time", "coproc", "{", "}", "!", "]]",
+          "if",   "then", "elif",   "else",     "fi",   "while",  "until", "do", "done", "for", "in",
+          "case", "esac", "select", "function", "time", "coproc", "{",     "}",  "!",    "]]",
       };
       static const std::unordered_set<std::string> skipRemainder{"for", "case", "select", "function", "in"};
       std::size_t index = 0;
@@ -319,8 +323,7 @@ namespace luciole::ai {
               break;
             }
             const bool commandOption = option == "-c"
-                || (option.size() >= 2 && option.front() == '-' && option[1] != '-'
-                    && option.find('c') != std::string::npos);
+                || (option.size() >= 2 && option.front() == '-' && option[1] != '-' && option.contains('c'));
             if (commandOption) {
               collectShellCommands(segment[i + 1], out, depth + 1);
               break;
@@ -345,7 +348,11 @@ namespace luciole::ai {
           std::size_t i = index + 1;
           while (i < segment.size()) {
             const std::string& token = segment[i];
-            if (token == "-u" || token == "--unset" || token == "-C" || token == "--chdir" || token == "-S"
+            if (token == "-u"
+                || token == "--unset"
+                || token == "-C"
+                || token == "--chdir"
+                || token == "-S"
                 || token == "--split-string") {
               i += 2;
               continue;
@@ -378,8 +385,9 @@ namespace luciole::ai {
           commandIndex = i + 1; // 跳过时长参数
         } else if (base == "xargs") {
           static const std::unordered_set<std::string> withValue{
-              "-n", "-N", "-P", "-I", "-L", "-s", "-d", "-E", "-a", "-R", "--max-args", "--max-procs",
-              "--replace", "--max-lines", "--max-chars", "--delimiter", "--eof", "--arg-file",
+              "-n",        "-N",          "-P",          "-I",          "-L",         "-s",
+              "-d",        "-E",          "-a",          "-R",          "--max-args", "--max-procs",
+              "--replace", "--max-lines", "--max-chars", "--delimiter", "--eof",      "--arg-file",
           };
           std::size_t i = index + 1;
           while (i < segment.size()) {
@@ -395,8 +403,15 @@ namespace luciole::ai {
             break;
           }
           commandIndex = i;
-        } else if (base == "nohup" || base == "command" || base == "exec" || base == "builtin"
-                   || base == "setsid" || base == "stdbuf" || base == "watch") {
+        } else if (
+            base == "nohup"
+            || base == "command"
+            || base == "exec"
+            || base == "builtin"
+            || base == "setsid"
+            || base == "stdbuf"
+            || base == "watch"
+        ) {
           std::unordered_set<std::string> withValue;
           if (base == "exec") {
             withValue = {"-a"};
@@ -453,13 +468,27 @@ namespace luciole::ai {
         if (text[index] == '\\' && index + 1 < text.size()) {
           const char escaped = text[index + 1];
           switch (escaped) {
-            case 'n': value.push_back('\n'); break;
-            case 't': value.push_back('\t'); break;
-            case 'r': value.push_back('\r'); break;
-            case '\\': value.push_back('\\'); break;
-            case '\'': value.push_back('\''); break;
-            case '"': value.push_back('"'); break;
-            default: value.push_back(escaped); break;
+          case 'n':
+            value.push_back('\n');
+            break;
+          case 't':
+            value.push_back('\t');
+            break;
+          case 'r':
+            value.push_back('\r');
+            break;
+          case '\\':
+            value.push_back('\\');
+            break;
+          case '\'':
+            value.push_back('\'');
+            break;
+          case '"':
+            value.push_back('"');
+            break;
+          default:
+            value.push_back(escaped);
+            break;
           }
           index += 2;
           continue;
@@ -577,8 +606,8 @@ namespace luciole::ai {
       if (eq != std::string::npos && eq > 0 && eq < 24) {
         bool identifier = true;
         for (std::size_t i = 0; i < eq; ++i) {
-          const unsigned char c = static_cast<unsigned char>(arg[i]);
-          if (!(std::isalnum(c) || c == '_')) {
+          const auto c = static_cast<unsigned char>(arg[i]);
+          if (!std::isalnum(c) && c != '_') {
             identifier = false;
             break;
           }
@@ -674,7 +703,7 @@ namespace luciole::ai {
       const std::string masked = maskPythonStringsAndComments(script);
       for (std::sregex_iterator it(masked.begin(), masked.end(), callPattern), end; it != end; ++it) {
         const std::string function = (*it)[1].str();
-        const std::size_t openParen = static_cast<std::size_t>(it->position(0) + it->length(0) - 1);
+        const auto openParen = static_cast<std::size_t>(it->position(0) + it->length(0) - 1);
         const auto args = callArguments(script, openParen);
         if (!args) {
           continue;
@@ -740,9 +769,8 @@ namespace luciole::ai {
     }
   } // namespace
 
-  SafetyResult checkAiScript(
-      const AiScriptResult& script, const AiConfig& config, const std::string& workingDirectory
-  ) {
+  SafetyResult
+  checkAiScript(const AiScriptResult& script, const AiConfig& config, const std::string& workingDirectory) {
     SafetyResult result;
     if (script.language != "bash" && script.language != "python") {
       addUnique(result.errors, i18n::tr("ai.safety.error.unsupported-language", "language", script.language));

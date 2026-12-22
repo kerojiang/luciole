@@ -1,11 +1,10 @@
 #include "ui/controls/file_preview_view.h"
 
-#include "thumbnails/document_preview.h"
-
 #include "browser/location_presentation.h"
 #include "browser/time_format.h"
 #include "fs/gio_ptr.h"
 #include "i18n/i18n.h"
+#include "thumbnails/document_preview.h"
 #include "ui/browser/preview_layout.h"
 #include "ui/builders.h"
 #include "ui/controls/button.h"
@@ -173,11 +172,12 @@ FilePreviewView::FilePreviewView(
            .tooltip = i18n::tr("preview.media.play"),
            .padding = Style::spaceXs,
            .width = Style::controlHeightSm,
-           .onClick = [this] {
-             if (m_togglePlayback) {
-               m_togglePlayback();
-             }
-           }}
+           .onClick =
+               [this] {
+                 if (m_togglePlayback) {
+                   m_togglePlayback();
+                 }
+               }}
       ),
       ui::slider(
           {.out = &m_mediaSlider,
@@ -363,7 +363,9 @@ void FilePreviewView::sync(
   std::shared_ptr<const luciole::FileIconImage> shownImage = snapshot.image;
   if (video && snapshot.media) {
     const auto frame = snapshot.media->frame();
-    if (frame && frame->width > 0 && frame->height > 0
+    if (frame
+        && frame->width > 0
+        && frame->height > 0
         && frame->rgba.size() == static_cast<std::size_t>(frame->width) * frame->height * 4U) {
       if (m_mediaFrameSerial != frame->serial || !m_mediaImage) {
         m_mediaFrameSerial = frame->serial;
@@ -394,8 +396,7 @@ void FilePreviewView::sync(
     m_image->setPreparedImage(nullptr);
   }
   const bool page = !pixels && !media && !snapshot.text.empty();
-  const bool expandable = page
-      || (m_quick && ((pixels && kind == luciole::PreviewKind::Pdf) || video));
+  const bool expandable = page || (m_quick && ((pixels && kind == luciole::PreviewKind::Pdf) || video));
   if (m_mediaBar) {
     m_mediaBar->setVisible(media);
     m_mediaBar->setParticipatesInLayout(media);
@@ -415,9 +416,7 @@ void FilePreviewView::sync(
         // Programmatic syncs must not look like user drags to the slider callback.
         m_updatingSlider = true;
         m_mediaSlider->setRange(0.0, m_mediaDuration > 0.0 ? m_mediaDuration : 1.0);
-        m_mediaSlider->setValue(
-            m_mediaDuration > 0.0 ? std::clamp(state.position, 0.0, m_mediaDuration) : 0.0
-        );
+        m_mediaSlider->setValue(m_mediaDuration > 0.0 ? std::clamp(state.position, 0.0, m_mediaDuration) : 0.0);
         m_updatingSlider = false;
       }
       if (m_mediaSlider) {
@@ -523,8 +522,7 @@ void FilePreviewView::onMediaSliderChanged(double value) {
   if (m_mediaTime) {
     m_mediaTime->setText(
         std::format(
-            "{} / {}",
-            mediaTimeText(value),
+            "{} / {}", mediaTimeText(value),
             m_mediaDuration > 0.0 ? mediaTimeText(m_mediaDuration) : std::string("--:--")
         )
     );

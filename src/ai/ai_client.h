@@ -30,9 +30,8 @@ namespace luciole::ai {
         const std::shared_ptr<AiRequestHandle>& cancel = nullptr
     );
 
-    static std::shared_ptr<AiRequestHandle> chatAsync(
-        const AiConfig& config, std::string systemPrompt, std::vector<AiMessage> messages, Callback callback
-    );
+    static std::shared_ptr<AiRequestHandle>
+    chatAsync(const AiConfig& config, std::string systemPrompt, std::vector<AiMessage> messages, Callback callback);
 
     // Validates config fields required before any request; returns a localized error or an empty string.
     static std::string validateConfig(const AiConfig& config);

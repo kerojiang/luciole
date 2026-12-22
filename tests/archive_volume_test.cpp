@@ -5,8 +5,8 @@
 #include <string>
 
 namespace {
-  using luciole::ArchiveVolumeUnit;
   using luciole::archiveVolumeSpec;
+  using luciole::ArchiveVolumeUnit;
 
   void testEmptyMeansNoSplit() {
     TEST_CHECK(archiveVolumeSpec("", ArchiveVolumeUnit::Megabyte).value().empty());

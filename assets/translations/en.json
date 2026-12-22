@@ -275,11 +275,8 @@
       "base-url-empty": "base_url is empty.",
       "cancelled": "Cancelled.",
       "clipboard-unavailable": "Clipboard is not available.",
-      "config": "config.toml error: {detail}",
       "confirmation-required": "Execution requires explicit confirmation.",
       "disabled": "AI assistant is disabled in config.toml ([ai] enabled = true).",
-      "dry-run-required": "Run a successful dry run before executing the script.",
-      "empty-instruction": "Enter an instruction first.",
       "empty-response": "The model returned an empty response.",
       "empty-script": "The model response has no script.",
       "exec-failed": "Could not start the script: {detail}",
@@ -290,7 +287,6 @@
       "model-empty": "model is empty.",
       "network": "Network error: {detail}",
       "not-local": "The AI assistant only works in a local folder.",
-      "parse": "Could not parse the model reply: {detail}",
       "parse-failed": "The model response is not valid JSON or a script code block.",
       "response-too-large": "The model response exceeded 8 MiB.",
       "temp-file": "Could not create the temporary script: {detail}",
@@ -321,14 +317,8 @@
       }
     },
     "status": {
-      "done": "Script finished.",
-      "dry-run-failed": "Dry run failed. Execution stays locked.",
-      "dry-run-ok": "Dry run finished. Review the output, then confirm execution.",
       "dry-run-running": "Running dry run...",
-      "failed": "Script failed with exit code {code}.",
-      "generating": "Generating script...",
-      "running": "Running script...",
-      "unsafe": "The script was blocked by the safety check."
+      "running": "Running script..."
     },
     "chat": {
       "welcome": "Chat with me, or ask me to read or write files and dry-run scripts.",
@@ -347,9 +337,7 @@
       "confirm-title": "AI wants to run a script:",
       "confirm-execute": "Run",
       "status": {
-        "ready": "Ready",
-        "thinking": "AI is thinking, please wait…",
-        "confirm": "AI wants to run a script. Confirm or cancel."
+        "thinking": "AI is thinking, please wait…"
       },
       "tool": {
         "read-ok": "Read {path} ({bytes} bytes)",
@@ -872,7 +860,6 @@
     },
     "view": {
       "close": "Close Disk Usage",
-      "document-failed": "Could not read the document.",
       "empty": "This folder is empty.",
       "size-hint": "Sizes show allocated disk space on this filesystem, counting hardlinks once.",
       "title": "Disk Usage",

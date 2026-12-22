@@ -109,8 +109,9 @@ std::vector<std::string> luciole::archive_work::Input::discoverRarVolumes() cons
       continue;
     }
     const auto middle = text.substr(head.size(), text.size() - head.size() - 4);
-    if (middle.empty() || middle.size() > 6
-        || !std::ranges::all_of(middle, [](char c) { return c >= '0' && c <= '9'; })) {
+    if (middle.empty() || middle.size() > 6 || !std::ranges::all_of(middle, [](char c) {
+          return c >= '0' && c <= '9';
+        })) {
       continue;
     }
     unsigned value = 0;

@@ -6,10 +6,10 @@
 #include <vector>
 
 namespace {
-  using luciole::SmbShareRequest;
   using luciole::addSmbUsershare;
   using luciole::parseSmbGuestsAllowed;
   using luciole::smbShareNameProblem;
+  using luciole::SmbShareRequest;
   using luciole::smbUsershareArgs;
 
   void testNameValidation() {
@@ -21,7 +21,7 @@ namespace {
       const std::string name = std::string("bad") + forbidden + "name";
       const auto problem = smbShareNameProblem(name);
       TEST_CHECK(!problem.empty());
-      TEST_CHECK(problem.find(forbidden) != std::string::npos);
+      TEST_CHECK(problem.contains(forbidden));
     }
   }
 
@@ -62,7 +62,7 @@ namespace {
     const SmbShareRequest request{"bad/name", "/tmp", "", false, false};
     const auto result = addSmbUsershare(request);
     TEST_CHECK(!result.ok);
-    TEST_CHECK(result.error.find('/') != std::string::npos);
+    TEST_CHECK(result.error.contains('/'));
   }
 } // namespace
 

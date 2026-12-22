@@ -4,12 +4,11 @@
 
 #include <algorithm>
 #include <cctype>
+#include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
-
-#include <nlohmann/json.hpp>
 
 namespace luciole::ai {
   namespace {
@@ -69,7 +68,8 @@ namespace luciole::ai {
       if (trimView(result.script).empty()) {
         return std::unexpected(i18n::tr("ai.error.empty-script"));
       }
-      if (const auto explanation = object.find("explanation"); explanation != object.end() && explanation->is_string()) {
+      if (const auto explanation = object.find("explanation");
+          explanation != object.end() && explanation->is_string()) {
         result.explanation = explanation->get<std::string>();
       }
       if (const auto risk = object.find("risk_level"); risk != object.end() && risk->is_string()) {
@@ -179,7 +179,7 @@ namespace luciole::ai {
         result.language = "bash";
       } else if (looksJson) {
         // A fenced block without a usable tag: only accept it when it actually looks like a shell script.
-        result.language = body.starts_with("#!") && body.find("python") != std::string::npos ? "python" : "bash";
+        result.language = body.starts_with("#!") && body.contains("python") ? "python" : "bash";
       } else {
         return std::unexpected(i18n::tr("ai.error.parse-failed"));
       }

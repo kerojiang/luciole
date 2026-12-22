@@ -55,14 +55,15 @@ private:
   void addAiRow(const std::string& title, const std::string& subtitle, std::unique_ptr<Node> control);
   void addAiInput(
       const std::string& title, const std::string& subtitle, const std::string& placeholder, bool password,
-      std::function<std::string(const luciole::ai::AiConfig&)> getter,
+      const std::function<std::string(const luciole::ai::AiConfig&)>& getter,
       std::function<void(luciole::ai::AiConfig&, const std::string&)> setter
   );
   void addAiToggle(
-      const std::string& title, const std::string& subtitle, std::function<bool(const luciole::ai::AiConfig&)> getter,
+      const std::string& title, const std::string& subtitle,
+      const std::function<bool(const luciole::ai::AiConfig&)>& getter,
       std::function<void(luciole::ai::AiConfig&, bool)> setter
   );
-  void updateAi(std::function<void(luciole::ai::AiConfig&)> mutate);
+  void updateAi(const std::function<void(luciole::ai::AiConfig&)>& mutate);
   void syncAi();
   void syncKeybinds();
   void selectKeybindScope(std::size_t selected);

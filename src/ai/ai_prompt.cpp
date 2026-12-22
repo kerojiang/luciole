@@ -29,10 +29,11 @@ namespace luciole::ai {
       for (const auto& file : context.selectedFiles) {
         prompt += "- ";
         prompt += file;
-        prompt += "\n";
+        prompt += '\n';
       }
     }
-    prompt += "\n你可以执行以下操作。每次只输出一个严格的 JSON 对象，不要输出 Markdown 代码块，也不要输出 JSON 之外的任何内容。\n\n";
+    prompt += "\n你可以执行以下操作。每次只输出一个严格的 JSON 对象，不要输出 Markdown 代码块，也不要输出 JSON "
+              "之外的任何内容。\n\n";
     prompt += "1. 普通对话回复：\n";
     prompt += "{\"type\":\"reply\",\"content\":\"回复给用户的文字\"}\n\n";
     prompt += "2. 读取文本文件：\n";

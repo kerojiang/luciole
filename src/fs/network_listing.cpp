@@ -33,8 +33,13 @@ namespace {
       const char* path = parsed ? g_uri_get_path(parsed.get()) : nullptr;
       return path && *path && std::string_view(path) != "/";
     }
-    return value == "sftp" || value == "ssh" || value == "ftp" || value == "ftps" || value == "ftpis"
-        || value == "dav" || value == "davs";
+    return value == "sftp"
+        || value == "ssh"
+        || value == "ftp"
+        || value == "ftps"
+        || value == "ftpis"
+        || value == "dav"
+        || value == "davs";
   }
 
   std::string probeFamily(std::string_view scheme) {
@@ -187,7 +192,8 @@ struct luciole::NetworkListing::State : std::enable_shared_from_this<State> {
     const auto& native = ws->snapshot();
     const auto& local = dns.snapshot();
     const auto& probeSnapshot = probe->snapshot();
-    snapshot.loading = native.searching || (local.status == DirectoryStatus::Loading && local.entries.empty())
+    snapshot.loading = native.searching
+        || (local.status == DirectoryStatus::Loading && local.entries.empty())
         || probeSnapshot.searching;
     snapshot.warning = native.error;
     if (!snapshot.warning && local.error) {
@@ -248,8 +254,7 @@ struct luciole::NetworkListing::State : std::enable_shared_from_this<State> {
       const auto family = probeFamily(service.scheme);
       const auto key = coverageKey(family, lowerAscii(service.host), service.path);
       const auto namedKey = coverageKey(family, lowerAscii(service.name), service.path);
-      if ((!key.empty() && covered.contains(key))
-          || (!namedKey.empty() && covered.contains(namedKey))) {
+      if ((!key.empty() && covered.contains(key)) || (!namedKey.empty() && covered.contains(namedKey))) {
         continue;
       }
       destinations.insert(location.uri());

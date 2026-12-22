@@ -122,13 +122,14 @@ namespace {
   };
 
   std::uint32_t nextXid() {
-    static std::atomic<std::uint32_t> next{static_cast<std::uint32_t>(g_random_int()) | 1u};
+    static std::atomic<std::uint32_t> next{static_cast<std::uint32_t>(g_random_int()) | 1U};
     return next.fetch_add(1, std::memory_order_relaxed);
   }
 
-  std::vector<unsigned char>
-  rpcMessage(std::uint32_t xid, std::uint32_t program, std::uint32_t version, std::uint32_t procedure,
-             std::span<const unsigned char> args) {
+  std::vector<unsigned char> rpcMessage(
+      std::uint32_t xid, std::uint32_t program, std::uint32_t version, std::uint32_t procedure,
+      std::span<const unsigned char> args
+  ) {
     XdrWriter writer;
     writer.u32(xid);
     writer.u32(kRpcCall);
@@ -217,9 +218,8 @@ namespace {
     return connection;
   }
 
-  bool sendAll(
-      int fd, std::span<const unsigned char> data, Clock::time_point deadline, const luciole::CancelToken& token
-  ) {
+  bool
+  sendAll(int fd, std::span<const unsigned char> data, Clock::time_point deadline, const luciole::CancelToken& token) {
     std::size_t offset = 0;
     while (offset < data.size()) {
       const auto sent = ::send(fd, data.data() + offset, data.size() - offset, MSG_NOSIGNAL);
@@ -338,7 +338,7 @@ namespace {
       return std::nullopt;
     }
     XdrWriter record;
-    record.u32(0x80000000u | static_cast<std::uint32_t>(request.size()));
+    record.u32(0x80000000U | static_cast<std::uint32_t>(request.size()));
     record.raw(request);
     if (!sendAll(connection.fd, record.bytes, deadline, token)) {
       return std::nullopt;
@@ -352,7 +352,7 @@ namespace {
       std::uint32_t be = 0;
       std::memcpy(&be, header.data(), 4);
       const std::uint32_t mark = ntohl(be);
-      const std::size_t length = mark & 0x7fffffffu;
+      const std::size_t length = mark & 0x7fffffffU;
       if (length > 65536 - reply.size()) {
         return std::nullopt;
       }
@@ -362,7 +362,7 @@ namespace {
           && !recvExact(connection.fd, std::span<unsigned char>(reply).subspan(offset, length), deadline, token)) {
         return std::nullopt;
       }
-      if (mark & 0x80000000u) {
+      if (mark & 0x80000000U) {
         return reply;
       }
     }
@@ -399,8 +399,7 @@ namespace {
     return static_cast<std::uint16_t>(port);
   }
 
-  std::vector<std::string>
-  mountExportsAt(
+  std::vector<std::string> mountExportsAt(
       const std::string& host, std::uint16_t port, std::uint32_t version, int protocol, Clock::time_point deadline,
       const luciole::CancelToken& token
   ) {
@@ -410,8 +409,8 @@ namespace {
     }
     const auto xid = nextXid();
     const auto request = rpcMessage(xid, kMountProgram, version, kMountExport, {});
-    const auto reply = protocol == IPPROTO_TCP ? tcpRpc(server, request, deadline, token)
-                                               : udpRpc(server, request, deadline, token);
+    const auto reply =
+        protocol == IPPROTO_TCP ? tcpRpc(server, request, deadline, token) : udpRpc(server, request, deadline, token);
     if (!reply) {
       return {};
     }
@@ -420,7 +419,7 @@ namespace {
 
   std::vector<std::string> nfsExportPaths(const std::string& host, const luciole::CancelToken& token) {
     const auto overall = Clock::now() + 2500ms;
-    for (const std::uint32_t version : {3u, 1u}) {
+    for (const std::uint32_t version : {3U, 1U}) {
       if (token.cancelled() || Clock::now() >= overall) {
         break;
       }
@@ -428,15 +427,12 @@ namespace {
         if (token.cancelled() || Clock::now() >= overall) {
           break;
         }
-        const auto port = rpcbGetPort(
-            host, kMountProgram, version, protocol, std::min(overall, Clock::now() + 700ms), token
-        );
+        const auto port =
+            rpcbGetPort(host, kMountProgram, version, protocol, std::min(overall, Clock::now() + 700ms), token);
         if (!port) {
           continue;
         }
-        auto paths = mountExportsAt(
-            host, *port, version, protocol, std::min(overall, Clock::now() + 1200ms), token
-        );
+        auto paths = mountExportsAt(host, *port, version, protocol, std::min(overall, Clock::now() + 1200ms), token);
         if (!paths.empty()) {
           return paths;
         }
@@ -502,13 +498,22 @@ namespace {
         return curl_easy_setopt(easy, option, value) == CURLE_OK;
       };
       // Only OPTIONS is sent: the reply's DAV header proves WebDAV support, even for a 401/403 answer.
-      if (!set(CURLOPT_URL, url.c_str()) || !set(CURLOPT_CUSTOMREQUEST, "OPTIONS")
-          || !set(CURLOPT_PROTOCOLS_STR, "http,https") || !set(CURLOPT_PROXY, "") || !set(CURLOPT_NOPROXY, "*")
-          || !set(CURLOPT_FOLLOWLOCATION, 0L) || !set(CURLOPT_NOSIGNAL, 1L) || !set(CURLOPT_TIMEOUT_MS, 2500L)
-          || !set(CURLOPT_CONNECTTIMEOUT_MS, 1200L) || !set(CURLOPT_SSL_VERIFYPEER, 0L)
-          || !set(CURLOPT_SSL_VERIFYHOST, 0L) || !set(CURLOPT_USERAGENT, "luciole-network-probe")
-          || !set(CURLOPT_WRITEFUNCTION, &davDiscard) || !set(CURLOPT_WRITEDATA, nullptr)
-          || !set(CURLOPT_HEADERFUNCTION, &davHeaders) || !set(CURLOPT_HEADERDATA, check.get())
+      if (!set(CURLOPT_URL, url.c_str())
+          || !set(CURLOPT_CUSTOMREQUEST, "OPTIONS")
+          || !set(CURLOPT_PROTOCOLS_STR, "http,https")
+          || !set(CURLOPT_PROXY, "")
+          || !set(CURLOPT_NOPROXY, "*")
+          || !set(CURLOPT_FOLLOWLOCATION, 0L)
+          || !set(CURLOPT_NOSIGNAL, 1L)
+          || !set(CURLOPT_TIMEOUT_MS, 2500L)
+          || !set(CURLOPT_CONNECTTIMEOUT_MS, 1200L)
+          || !set(CURLOPT_SSL_VERIFYPEER, 0L)
+          || !set(CURLOPT_SSL_VERIFYHOST, 0L)
+          || !set(CURLOPT_USERAGENT, "luciole-network-probe")
+          || !set(CURLOPT_WRITEFUNCTION, &davDiscard)
+          || !set(CURLOPT_WRITEDATA, nullptr)
+          || !set(CURLOPT_HEADERFUNCTION, &davHeaders)
+          || !set(CURLOPT_HEADERDATA, check.get())
           || curl_multi_add_handle(multi.get(), easy) != CURLM_OK) {
         curl_easy_cleanup(easy);
         continue;
@@ -678,7 +683,7 @@ namespace {
 
 std::vector<std::string> luciole::netprobe::scanHosts(std::uint32_t address, std::uint32_t netmask) {
   std::vector<std::string> result;
-  if (netmask == 0 || netmask == 0xffffffffu) {
+  if (netmask == 0 || netmask == 0xffffffffU) {
     return result;
   }
   const std::uint32_t network = address & netmask;
@@ -686,9 +691,9 @@ std::vector<std::string> luciole::netprobe::scanHosts(std::uint32_t address, std
   if (network == broadcast) {
     return result;
   }
-  const std::uint32_t block = address & 0xffffff00u;
-  std::uint32_t first = std::max(network, block | 1u);
-  std::uint32_t last = std::min(broadcast, block | 0xfeu);
+  const std::uint32_t block = address & 0xffffff00U;
+  std::uint32_t first = std::max(network, block | 1U);
+  std::uint32_t last = std::min(broadcast, block | 0xfeU);
   if (first == network) {
     ++first;
   }
@@ -706,7 +711,7 @@ std::vector<std::string> luciole::netprobe::scanHosts(std::uint32_t address, std
     if (top == 0 || top == 127 || top >= 224) {
       return true;
     }
-    return (host >> 16) == 0xa9feu; // 169.254.0.0/16 link-local
+    return (host >> 16) == 0xa9feU; // 169.254.0.0/16 link-local
   };
   for (auto host = first; result.size() < kMaxHosts; ++host) {
     if (!skip(host)) {
@@ -748,9 +753,8 @@ bool luciole::netprobe::webDavResponse(std::string_view headers) {
   return false;
 }
 
-std::vector<std::string> luciole::netprobe::parseMountExports(
-    std::span<const unsigned char> reply, std::uint32_t xid, bool version3
-) {
+std::vector<std::string>
+luciole::netprobe::parseMountExports(std::span<const unsigned char> reply, std::uint32_t xid, bool version3) {
   std::vector<std::string> paths;
   XdrReader reader{reply};
   if (!rpcReply(reply, xid, reader)) {
@@ -863,7 +867,8 @@ std::vector<luciole::ProbeService> luciole::netprobe::scan(const CancelToken& to
           int error = 0;
           socklen_t length = sizeof(error);
           if ((revents & (POLLOUT | POLLERR | POLLHUP))
-              && getsockopt(connection.fd.fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0 && error == 0) {
+              && getsockopt(connection.fd.fd, SOL_SOCKET, SO_ERROR, &error, &length) == 0
+              && error == 0) {
             acceptConnected(connection, target, found, davCandidates, nfsHosts, keep);
           } else {
             keep = false;
@@ -908,8 +913,8 @@ std::vector<luciole::ProbeService> luciole::netprobe::scan(const CancelToken& to
     found.push_back({candidate.host, candidate.port == 443 ? "davs" : "dav", ""});
   }
 
-  std::sort(nfsHosts.begin(), nfsHosts.end());
-  nfsHosts.erase(std::unique(nfsHosts.begin(), nfsHosts.end()), nfsHosts.end());
+  std::ranges::sort(nfsHosts);
+  nfsHosts.erase(std::ranges::unique(nfsHosts).begin(), nfsHosts.end());
   for (const auto& host : nfsHosts) {
     if (token.cancelled()) {
       return {};

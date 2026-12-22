@@ -85,7 +85,7 @@ void PreviewController::openPreviewed(bool with) {
   openEntry(*entry, with);
 }
 
-void PreviewController::openEntry(luciole::DirectoryEntry entry, bool with) {
+void PreviewController::openEntry(const luciole::DirectoryEntry& entry, bool with) {
   const auto request = m_page.requestFor({entry});
   const std::weak_ptr<int> lifetime = m_lifetime;
   DeferredCall::callLater([this, lifetime, request, entry, with] {
@@ -122,13 +122,15 @@ std::unique_ptr<FilePreviewView> PreviewController::makeView(bool quick) {
 
 bool PreviewController::quickPreviewExpanded() const {
   const auto& view = m_preview.snapshot();
-  const bool pdf = view.entry && luciole::previewKind(*view.entry) == luciole::PreviewKind::Pdf && view.image
-      && view.image->pixels;
+  const bool pdf =
+      view.entry && luciole::previewKind(*view.entry) == luciole::PreviewKind::Pdf && view.image && view.image->pixels;
   const bool video = view.entry && luciole::previewKind(*view.entry) == luciole::PreviewKind::Video && view.media;
   return m_quickPreview
       && m_expandQuickPreview
       && view.entry
-      && (!view.text.empty() || pdf || video
+      && (!view.text.empty()
+          || pdf
+          || video
           || (view.status == luciole::PreviewStatus::Loading && luciole::previewShowsText(*view.entry)));
 }
 
@@ -137,8 +139,8 @@ void PreviewController::toggleQuickPreviewExpanded() {
     return;
   }
   const auto& view = m_preview.snapshot();
-  const bool pdf = view.entry && luciole::previewKind(*view.entry) == luciole::PreviewKind::Pdf && view.image
-      && view.image->pixels;
+  const bool pdf =
+      view.entry && luciole::previewKind(*view.entry) == luciole::PreviewKind::Pdf && view.image && view.image->pixels;
   const bool video = view.entry && luciole::previewKind(*view.entry) == luciole::PreviewKind::Video && view.media;
   if (!view.text.empty() || pdf || video) {
     m_expandQuickPreview = !m_expandQuickPreview;

@@ -10,10 +10,11 @@
 #include "thumbnails/file_icon_cache.h"
 
 #include <algorithm>
-#include <array>
 #include <archive.h>
 #include <archive_entry.h>
+#include <array>
 #include <cctype>
+#include <charconv>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
@@ -63,25 +64,24 @@ namespace {
   }
 
   bool isAudioExtension(std::string_view ext) {
-    static constexpr std::array<std::string_view, 19> extensions{
-        "mp3", "flac", "wav", "ogg", "oga", "opus", "m4a", "aac", "wma", "mid",
-        "midi", "ape", "wv", "aiff", "aif", "mka", "ac3", "dts", "amr"
-    };
+    static constexpr std::array<std::string_view, 19> extensions{"mp3", "flac", "wav", "ogg",  "oga", "opus", "m4a",
+                                                                 "aac", "wma",  "mid", "midi", "ape", "wv",   "aiff",
+                                                                 "aif", "mka",  "ac3", "dts",  "amr"};
     return std::ranges::find(extensions, ext) != extensions.end();
   }
 
   bool isVideoExtension(std::string_view ext) {
-    static constexpr std::array<std::string_view, 22> extensions{
-        "mp4", "m4v", "mkv", "webm", "avi", "mov", "wmv", "flv", "mpg", "mpeg", "ts",
-        "m2ts", "mts", "3gp", "3g2", "ogv", "vob", "asf", "rm", "rmvb", "m2v", "mxf"
-    };
+    static constexpr std::array<std::string_view, 22> extensions{"mp4", "m4v",  "mkv", "webm", "avi", "mov",
+                                                                 "wmv", "flv",  "mpg", "mpeg", "ts",  "m2ts",
+                                                                 "mts", "3gp",  "3g2", "ogv",  "vob", "asf",
+                                                                 "rm",  "rmvb", "m2v", "mxf"};
     return std::ranges::find(extensions, ext) != extensions.end();
   }
 
   bool isPlainTextExtension(std::string_view ext) {
-    static constexpr std::array<std::string_view, 14> extensions{
-        "txt", "md", "markdown", "log", "json", "xml", "yaml", "yml", "toml", "ini", "cfg", "conf", "csv", "tsv"
-    };
+    static constexpr std::array<std::string_view, 14> extensions{"txt", "md",   "markdown", "log",  "json",
+                                                                 "xml", "yaml", "yml",      "toml", "ini",
+                                                                 "cfg", "conf", "csv",      "tsv"};
     return std::ranges::find(extensions, ext) != extensions.end();
   }
 
@@ -207,7 +207,8 @@ namespace {
   }
 
   enum class FileCheck { Ok, Changed, Failed };
-  FileCheck checkNativeFile(const luciole::DirectoryEntry& entry, const std::string& path, struct stat* before = nullptr) {
+  FileCheck
+  checkNativeFile(const luciole::DirectoryEntry& entry, const std::string& path, struct stat* before = nullptr) {
     struct stat info{};
     if (::lstat(path.c_str(), &info) < 0) {
       return FileCheck::Failed;
@@ -224,7 +225,9 @@ namespace {
   std::optional<std::vector<std::uint8_t>> readFileLimited(const std::string& path, std::size_t limit) {
     FileDescriptor file{::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)};
     struct stat info{};
-    if (file.fd < 0 || ::fstat(file.fd, &info) < 0 || !S_ISREG(info.st_mode)
+    if (file.fd < 0
+        || ::fstat(file.fd, &info) < 0
+        || !S_ISREG(info.st_mode)
         || static_cast<std::uint64_t>(info.st_size) > limit) {
       return std::nullopt;
     }
@@ -426,7 +429,8 @@ namespace {
       return true;
     }
     for (; *text; ++text) {
-      if (static_cast<unsigned char>(*text) >= 0x80 || (*text != ' ' && *text != '\t' && *text != '\n' && *text != '\r')) {
+      if (static_cast<unsigned char>(*text) >= 0x80
+          || (*text != ' ' && *text != '\t' && *text != '\n' && *text != '\r')) {
         return false;
       }
     }
@@ -454,11 +458,23 @@ namespace {
     if (std::strcmp(name, "annotation") == 0 || std::strcmp(name, "tracked-changes") == 0) {
       return;
     }
-    const bool textual = inText || std::strcmp(name, "p") == 0 || std::strcmp(name, "h") == 0
-        || std::strcmp(name, "span") == 0 || std::strcmp(name, "a") == 0 || std::strcmp(name, "link") == 0;
+    const bool textual = inText
+        || std::strcmp(name, "p") == 0
+        || std::strcmp(name, "h") == 0
+        || std::strcmp(name, "span") == 0
+        || std::strcmp(name, "a") == 0
+        || std::strcmp(name, "link") == 0;
     if (std::strcmp(name, "s") == 0) {
       const auto count = attribute(node, "c");
-      const int spaces = count ? std::clamp(std::atoi(count->c_str()), 1, 64) : 1;
+      int parsed = 1;
+      if (count) {
+        const char* begin = count->c_str();
+        const char* end = begin + count->size();
+        if (std::from_chars(begin, end, parsed).ec != std::errc{}) {
+          parsed = 1;
+        }
+      }
+      const int spaces = std::clamp(parsed, 1, 64);
       for (int i = 0; i < spaces; ++i) {
         sink.append(" ");
       }
@@ -482,10 +498,10 @@ namespace {
 
   bool isHtmlBlock(std::string_view name) {
     static constexpr std::array<std::string_view, 35> blocks{
-        "address", "article", "aside",  "blockquote", "dd",     "div",    "dl",     "dt",     "fieldset", "figcaption",
-        "figure",  "footer",  "form",   "h1",         "h2",     "h3",     "h4",     "h5",     "h6",       "header",
-        "li",      "main",    "nav",    "ol",         "p",      "pre",    "section", "table",  "td",       "th",
-        "tr",      "ul",      "hr",     "br",         "body"
+        "address",    "article", "aside",  "blockquote", "dd",  "div", "dl", "dt",  "fieldset",
+        "figcaption", "figure",  "footer", "form",       "h1",  "h2",  "h3", "h4",  "h5",
+        "h6",         "header",  "li",     "main",       "nav", "ol",  "p",  "pre", "section",
+        "table",      "td",      "th",     "tr",         "ul",  "hr",  "br", "body"
     };
     return std::ranges::find(blocks, name) != blocks.end();
   }
@@ -531,7 +547,11 @@ namespace {
       return;
     }
     const std::string name = lowerAscii(nodeName(node));
-    if (name == "head" || name == "script" || name == "style" || name == "noscript" || name == "svg"
+    if (name == "head"
+        || name == "script"
+        || name == "style"
+        || name == "noscript"
+        || name == "svg"
         || name == "title") {
       return;
     }
@@ -613,7 +633,9 @@ namespace {
     ZipFiles files;
     if (!readZipEntries(
             path, files,
-            [](std::string_view name) { return g_ascii_strcasecmp(std::string(name).c_str(), "word/document.xml") == 0; },
+            [](std::string_view name) {
+              return g_ascii_strcasecmp(std::string(name).c_str(), "word/document.xml") == 0;
+            },
             cancel
         )) {
       return false;
@@ -703,15 +725,13 @@ namespace {
           });
           if (!spineIds.empty()) {
             for (const auto& id : spineIds) {
-              const auto found = std::ranges::find_if(manifest, [&id](const ManifestItem& item) {
-                return item.id == id;
-              });
+              const auto found =
+                  std::ranges::find_if(manifest, [&id](const ManifestItem& item) { return item.id == id; });
               if (found == manifest.end()) {
                 continue;
               }
               const auto ext = lowerExtension(found->href);
-              if (found->mediaType.find("html") != std::string::npos || ext == "xhtml" || ext == "html"
-                  || ext == "htm") {
+              if (found->mediaType.contains("html") || ext == "xhtml" || ext == "html" || ext == "htm") {
                 documents.push_back(resolveZipPath(baseDir, found->href));
               }
             }
@@ -719,8 +739,7 @@ namespace {
           if (documents.empty()) {
             for (const auto& item : manifest) {
               const auto ext = lowerExtension(item.href);
-              if (item.mediaType.find("html") != std::string::npos || ext == "xhtml" || ext == "html"
-                  || ext == "htm") {
+              if (item.mediaType.contains("html") || ext == "xhtml" || ext == "html" || ext == "htm") {
                 documents.push_back(resolveZipPath(baseDir, item.href));
               }
             }
@@ -761,19 +780,17 @@ namespace {
 
   // ---- Legacy Word (.doc) binary extraction -------------------------------------------------------------
 
-  template <typename T>
-  T little(const std::uint8_t* p);
-  template <>
-  std::uint16_t little<std::uint16_t>(const std::uint8_t* p) {
+  template <typename T> T little(const std::uint8_t* p);
+  template <> std::uint16_t little<std::uint16_t>(const std::uint8_t* p) {
     return static_cast<std::uint16_t>(p[0] | (static_cast<unsigned>(p[1]) << 8));
   }
-  template <>
-  std::uint32_t little<std::uint32_t>(const std::uint8_t* p) {
-    return static_cast<std::uint32_t>(p[0]) | (static_cast<std::uint32_t>(p[1]) << 8)
-        | (static_cast<std::uint32_t>(p[2]) << 16) | (static_cast<std::uint32_t>(p[3]) << 24);
+  template <> std::uint32_t little<std::uint32_t>(const std::uint8_t* p) {
+    return static_cast<std::uint32_t>(p[0])
+        | (static_cast<std::uint32_t>(p[1]) << 8)
+        | (static_cast<std::uint32_t>(p[2]) << 16)
+        | (static_cast<std::uint32_t>(p[3]) << 24);
   }
-  template <>
-  std::uint64_t little<std::uint64_t>(const std::uint8_t* p) {
+  template <> std::uint64_t little<std::uint64_t>(const std::uint8_t* p) {
     return static_cast<std::uint64_t>(little<std::uint32_t>(p))
         | (static_cast<std::uint64_t>(little<std::uint32_t>(p + 4)) << 32);
   }
@@ -916,8 +933,8 @@ namespace {
         if (++steps > maxSteps) {
           break;
         }
-        const std::uint64_t offset =
-            mini ? static_cast<std::uint64_t>(sector) * sectorSize : (static_cast<std::uint64_t>(sector) + 1) * sectorSize;
+        const std::uint64_t offset = mini ? static_cast<std::uint64_t>(sector) * sectorSize
+                                          : (static_cast<std::uint64_t>(sector) + 1) * sectorSize;
         if (offset >= container.size()) {
           break;
         }
@@ -950,8 +967,9 @@ namespace {
 
   void appendCp1252(const std::uint8_t* bytes, std::size_t count, TextSink& sink) {
     static constexpr std::array<gunichar, 32> high{
-        0x20AC, 0,      0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160, 0x2039, 0x0152, 0,      0x017D, 0,
-        0,      0x2018, 0x2019, 0x201C, 0x201D, 0x2022, 0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0,      0x017E, 0x0178,
+        0x20AC, 0,      0x201A, 0x0192, 0x201E, 0x2026, 0x2020, 0x2021, 0x02C6, 0x2030, 0x0160,
+        0x2039, 0x0152, 0,      0x017D, 0,      0,      0x2018, 0x2019, 0x201C, 0x201D, 0x2022,
+        0x2013, 0x2014, 0x02DC, 0x2122, 0x0161, 0x203A, 0x0153, 0,      0x017E, 0x0178,
     };
     for (std::size_t i = 0; i < count && !sink.full(); ++i) {
       const std::uint8_t byte = bytes[i];
@@ -981,9 +999,7 @@ namespace {
     }
   }
 
-  bool wordPieceTable(
-      const std::vector<std::uint8_t>& word, const std::vector<std::uint8_t>& table, TextSink& sink
-  ) {
+  bool wordPieceTable(const std::vector<std::uint8_t>& word, const std::vector<std::uint8_t>& table, TextSink& sink) {
     if (word.size() < 0x01AC || table.empty()) {
       return false;
     }
@@ -1110,9 +1126,8 @@ namespace {
     }
   };
 
-  std::expected<LoadedImageFile, std::string> renderPdfFirstPage(
-      const std::string& source, int pixels, GCancellable* cancel
-  ) {
+  std::expected<LoadedImageFile, std::string>
+  renderPdfFirstPage(const std::string& source, int pixels, GCancellable* cancel) {
     const GString program(g_find_program_in_path("pdftoppm"));
     if (!program) {
       return std::unexpected("pdftoppm unavailable");
@@ -1125,20 +1140,14 @@ namespace {
     const std::string prefix = temporary.path + "/page";
     const std::string imagePath = prefix + ".png";
     const std::string scale = std::to_string(side);
-    const gchar* argv[] = {
-        program.get(), "-f", "1", "-l", "1", "-singlefile", "-png", "-scale-to", scale.c_str(), source.c_str(),
-        prefix.c_str(), nullptr
-    };
+    const gchar* argv[] = {program.get(),  "-f",   "1",         "-l",          "1",
+                           "-singlefile",  "-png", "-scale-to", scale.c_str(), source.c_str(),
+                           prefix.c_str(), nullptr};
     GError* spawnError = nullptr;
-    const GioPtr<GSubprocess> process(
-        g_subprocess_newv(
-            argv,
-            static_cast<GSubprocessFlags>(
-                G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE
-            ),
-            &spawnError
-        )
-    );
+    const GioPtr<GSubprocess> process(g_subprocess_newv(
+        argv, static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_SILENCE | G_SUBPROCESS_FLAGS_STDERR_SILENCE),
+        &spawnError
+    ));
     {
       const GErrorPtr owned(spawnError);
       if (!process) {
@@ -1187,10 +1196,12 @@ luciole::PreviewKind luciole::previewKind(const DirectoryEntry& entry) {
   if (mime == "application/pdf") {
     return PreviewKind::Pdf;
   }
-  if (mime == "application/msword" || mime == "application/vnd.ms-word"
+  if (mime == "application/msword"
+      || mime == "application/vnd.ms-word"
       || mime == "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
       || mime == "application/vnd.oasis.opendocument.text"
-      || mime == "application/vnd.oasis.opendocument.text-template" || mime == "application/epub+zip") {
+      || mime == "application/vnd.oasis.opendocument.text-template"
+      || mime == "application/epub+zip") {
     return PreviewKind::DocumentText;
   }
   if (!mime.empty() && contentTypeIsText(mime)) {
@@ -1204,8 +1215,7 @@ luciole::PreviewKind luciole::previewKind(const DirectoryEntry& entry) {
   if (ext == "doc" || ext == "docx" || ext == "odt" || ext == "epub") {
     return PreviewKind::DocumentText;
   }
-  const bool generic =
-      mime.empty() || mime == "application/octet-stream" || g_content_type_is_unknown(mime.c_str());
+  const bool generic = mime.empty() || mime == "application/octet-stream" || g_content_type_is_unknown(mime.c_str());
   if (!generic) {
     return PreviewKind::None;
   }
@@ -1302,9 +1312,12 @@ luciole::DocumentPreview luciole::renderDocumentPreview(const DirectoryEntry& en
       || (entry.contentType
           && *entry.contentType == "application/vnd.openxmlformats-officedocument.wordprocessingml.document")) {
     parsed = extractDocxText(*path, sink, cancel);
-  } else if (ext == "odt"
-             || (entry.contentType && (*entry.contentType == "application/vnd.oasis.opendocument.text"
-                                       || *entry.contentType == "application/vnd.oasis.opendocument.text-template"))) {
+  } else if (
+      ext == "odt"
+      || (entry.contentType
+          && (*entry.contentType == "application/vnd.oasis.opendocument.text"
+              || *entry.contentType == "application/vnd.oasis.opendocument.text-template"))
+  ) {
     parsed = extractOdtText(*path, sink, cancel);
   } else if (ext == "epub" || (entry.contentType && *entry.contentType == "application/epub+zip")) {
     parsed = extractEpubText(*path, sink, cancel);

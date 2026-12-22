@@ -39,11 +39,21 @@ namespace luciole::ui {
 
     void appendEscaped(std::string& out, char c) {
       switch (c) {
-        case '&': out += "&amp;"; break;
-        case '<': out += "&lt;"; break;
-        case '>': out += "&gt;"; break;
-        case '"': out += "&quot;"; break;
-        default: out.push_back(c); break;
+      case '&':
+        out += "&amp;";
+        break;
+      case '<':
+        out += "&lt;";
+        break;
+      case '>':
+        out += "&gt;";
+        break;
+      case '"':
+        out += "&quot;";
+        break;
+      default:
+        out.push_back(c);
+        break;
       }
     }
 
@@ -146,10 +156,13 @@ namespace luciole::ui {
             }
           }
           // Bold: __text__ (only at word boundaries so snake_case survives).
-          if (c == '_' && i + 1 < text.size() && text[i + 1] == '_'
+          if (c == '_'
+              && i + 1 < text.size()
+              && text[i + 1] == '_'
               && (i == 0 || !std::isalnum(static_cast<unsigned char>(text[i - 1])))) {
             const std::size_t close = findMarker(text, i + 2, "__");
-            if (close != std::string_view::npos && close > i + 2
+            if (close != std::string_view::npos
+                && close > i + 2
                 && (close + 2 >= text.size() || !std::isalnum(static_cast<unsigned char>(text[close + 2])))) {
               out += "<b>";
               out += inlineToMarkup(text.substr(i + 2, close - (i + 2)), depth + 1);
@@ -159,7 +172,10 @@ namespace luciole::ui {
             }
           }
           // Italic: *text* (single asterisk, not adjacent to another asterisk or whitespace).
-          if (c == '*' && i + 1 < text.size() && text[i + 1] != '*' && !std::isspace(static_cast<unsigned char>(text[i + 1]))
+          if (c == '*'
+              && i + 1 < text.size()
+              && text[i + 1] != '*'
+              && !std::isspace(static_cast<unsigned char>(text[i + 1]))
               && (i == 0 || text[i - 1] != '\\')) {
             const std::size_t close = findSingleAsterisk(text, i + 1);
             if (close != std::string_view::npos && close > i + 1) {
@@ -181,7 +197,7 @@ namespace luciole::ui {
               continue;
             }
           }
-          // Link: [label](url) — show the label underlined (or the url when the label is empty).
+          // Link: [label](url) - show the label underlined (or the url when the label is empty).
           if (c == '[') {
             const std::size_t textEnd = text.find("](", i + 1);
             if (textEnd != std::string_view::npos) {
@@ -208,9 +224,7 @@ namespace luciole::ui {
       return out;
     }
 
-    std::string inlineToMarkup(std::string_view text, int depth) {
-      return inlinePlainToMarkup(text, depth);
-    }
+    std::string inlineToMarkup(std::string_view text, int depth) { return inlinePlainToMarkup(text, depth); }
 
     // Fence marker: ``` or ~~~ (3+), optionally indented up to 3 spaces.
     bool fenceOpening(std::string_view line, char& fenceChar, std::size_t& fenceLength, std::string& info) {
@@ -305,15 +319,14 @@ namespace luciole::ui {
     }
 
     // Returns the content after "- " / "* " / "+ " (marker), or after "1. " / "1) " (ordered).
-    bool listItemLine(
-        std::string_view line, std::string& markerPrefix, std::string_view& content, bool& ordered
-    ) {
+    bool listItemLine(std::string_view line, std::string& markerPrefix, std::string_view& content, bool& ordered) {
       std::size_t indent = 0;
       while (indent < line.size() && (line[indent] == ' ' || line[indent] == '\t')) {
         ++indent;
       }
       const std::string_view rest = line.substr(indent);
-      if (rest.size() >= 2 && (rest[0] == '-' || rest[0] == '*' || rest[0] == '+')
+      if (rest.size() >= 2
+          && (rest[0] == '-' || rest[0] == '*' || rest[0] == '+')
           && (rest[1] == ' ' || rest[1] == '\t')) {
         markerPrefix = std::string(line.substr(0, indent)) + "• ";
         content = trimView(rest.substr(2));
@@ -324,8 +337,11 @@ namespace luciole::ui {
       while (digits < rest.size() && std::isdigit(static_cast<unsigned char>(rest[digits]))) {
         ++digits;
       }
-      if (digits > 0 && digits < rest.size() && (rest[digits] == '.' || rest[digits] == ')')
-          && digits + 1 < rest.size() && (rest[digits + 1] == ' ' || rest[digits + 1] == '\t')) {
+      if (digits > 0
+          && digits < rest.size()
+          && (rest[digits] == '.' || rest[digits] == ')')
+          && digits + 1 < rest.size()
+          && (rest[digits + 1] == ' ' || rest[digits + 1] == '\t')) {
         markerPrefix = std::string(line.substr(0, indent)) + std::string(rest.substr(0, digits)) + ". ";
         content = trimView(rest.substr(digits + 2));
         ordered = true;
@@ -335,9 +351,7 @@ namespace luciole::ui {
     }
   } // namespace
 
-  std::string inlineMarkdownToMarkup(std::string_view text) {
-    return inlineToMarkup(text, 0);
-  }
+  std::string inlineMarkdownToMarkup(std::string_view text) { return inlineToMarkup(text, 0); }
 
   std::vector<AiMarkdownBlock> parseAiMarkdown(std::string_view markdown) {
     std::vector<AiMarkdownBlock> blocks;
@@ -386,9 +400,8 @@ namespace luciole::ui {
       std::size_t start = 0;
       while (start <= markdown.size()) {
         const std::size_t newline = markdown.find('\n', start);
-        std::string_view line = newline == std::string_view::npos
-            ? markdown.substr(start)
-            : markdown.substr(start, newline - start);
+        std::string_view line =
+            newline == std::string_view::npos ? markdown.substr(start) : markdown.substr(start, newline - start);
         if (!line.empty() && line.back() == '\r') {
           line.remove_suffix(1);
         }

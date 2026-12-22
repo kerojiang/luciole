@@ -204,9 +204,9 @@ std::string luciole::archiveFolderName(const Location& location) {
   } else {
     for (const auto suffix :
          {std::string_view(".zip.001"), std::string_view(".tar.bz2"), std::string_view(".tar.zst"),
-          std::string_view(".tar.gz"), std::string_view(".tar.xz"), std::string_view(".txz"),
-          std::string_view(".tbz2"), std::string_view(".tzst"), std::string_view(".tbz"), std::string_view(".tgz"),
-          std::string_view(".zip"), std::string_view(".tar"), std::string_view(".7z"), std::string_view(".rar")}) {
+          std::string_view(".tar.gz"), std::string_view(".tar.xz"), std::string_view(".txz"), std::string_view(".tbz2"),
+          std::string_view(".tzst"), std::string_view(".tbz"), std::string_view(".tgz"), std::string_view(".zip"),
+          std::string_view(".tar"), std::string_view(".7z"), std::string_view(".rar")}) {
       if (text.ends_with(suffix) && name.size() >= suffix.size()) {
         name.resize(name.size() - suffix.size());
         stripped = true;

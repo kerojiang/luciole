@@ -48,7 +48,7 @@ public:
 
 private:
   void openPreviewed(bool with);
-  void openEntry(luciole::DirectoryEntry entry, bool with);
+  void openEntry(const luciole::DirectoryEntry& entry, bool with);
   void toggleQuickPreviewExpanded();
   std::unique_ptr<FilePreviewView> makeView(bool quick);
   // The quick preview's content size within the window.

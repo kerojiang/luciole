@@ -25,7 +25,8 @@ namespace luciole::ai {
     // Safety checking is repeated here so no caller can bypass it.
     static ExecutionResult executeBlocking(
         const AiConfig& config, const std::string& workingDirectory, const std::string& language,
-        const std::string& script, bool dryRun, bool userConfirmed, const std::shared_ptr<AiExecutionHandle>& handle = {}
+        const std::string& script, bool dryRun, bool userConfirmed,
+        const std::shared_ptr<AiExecutionHandle>& handle = {}
     );
 
     // Runs executeBlocking on a worker thread; `callback` runs on the main loop context.

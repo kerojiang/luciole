@@ -1,5 +1,5 @@
-#include "ui/dialogs/ai_markdown.h"
 #include "test_check.h"
+#include "ui/dialogs/ai_markdown.h"
 
 #include <print>
 #include <string>
@@ -11,9 +11,7 @@ namespace {
   using luciole::ui::inlineMarkdownToMarkup;
   using luciole::ui::parseAiMarkdown;
 
-  bool contains(const std::string& text, std::string_view needle) {
-    return text.find(needle) != std::string::npos;
-  }
+  bool contains(const std::string& text, std::string_view needle) { return text.contains(needle); }
 
   void testInlineMarkup() {
     TEST_CHECK(inlineMarkdownToMarkup("plain") == "plain");
@@ -34,29 +32,28 @@ namespace {
   }
 
   void testBlocks() {
-    const std::string markdown =
-        "# Title\n"
-        "\n"
-        "First line\n"
-        "second line with **bold**.\n"
-        "\n"
-        "- one\n"
-        "- two\n"
-        "\n"
-        "> quoted\n"
-        "> more\n"
-        "\n"
-        "```cpp\n"
-        "int main() {\n"
-        "  return 0;\n"
-        "}\n"
-        "```\n"
-        "\n"
-        "---\n"
-        "\n"
-        "| a | b |\n"
-        "| - | - |\n"
-        "| 1 | 2 |\n";
+    const std::string markdown = "# Title\n"
+                                 "\n"
+                                 "First line\n"
+                                 "second line with **bold**.\n"
+                                 "\n"
+                                 "- one\n"
+                                 "- two\n"
+                                 "\n"
+                                 "> quoted\n"
+                                 "> more\n"
+                                 "\n"
+                                 "```cpp\n"
+                                 "int main() {\n"
+                                 "  return 0;\n"
+                                 "}\n"
+                                 "```\n"
+                                 "\n"
+                                 "---\n"
+                                 "\n"
+                                 "| a | b |\n"
+                                 "| - | - |\n"
+                                 "| 1 | 2 |\n";
     const auto blocks = parseAiMarkdown(markdown);
     TEST_CHECK(blocks.size() == 7);
 

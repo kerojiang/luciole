@@ -7,12 +7,11 @@
 #include <curl/curl.h>
 #include <glib.h>
 #include <mutex>
+#include <nlohmann/json.hpp>
 #include <regex>
 #include <string>
 #include <thread>
 #include <utility>
-
-#include <nlohmann/json.hpp>
 
 namespace luciole::ai {
   namespace {
@@ -43,7 +42,10 @@ namespace luciole::ai {
     bool isLocalEndpoint(const std::string& url) {
       try {
         return std::regex_search(
-            url, std::regex(R"(^https?://(localhost|127\.0\.0\.1|\[::1\])(:|\/|$))", std::regex::ECMAScript | std::regex::icase)
+            url,
+            std::regex(
+                R"(^https?://(localhost|127\.0\.0\.1|\[::1\])(:|\/|$))", std::regex::ECMAScript | std::regex::icase
+            )
         );
       } catch (const std::regex_error&) {
         return false;
@@ -113,7 +115,8 @@ namespace luciole::ai {
       if (!parsed.is_object()) {
         return std::unexpected(i18n::tr("ai.error.invalid-response"));
       }
-      if (const auto choices = parsed.find("choices"); choices != parsed.end() && choices->is_array() && !choices->empty()) {
+      if (const auto choices = parsed.find("choices");
+          choices != parsed.end() && choices->is_array() && !choices->empty()) {
         const auto& first = (*choices)[0];
         if (first.is_object()) {
           if (const auto message = first.find("message"); message != first.end() && message->is_object()) {
@@ -191,15 +194,22 @@ namespace luciole::ai {
       };
       const long timeout = std::clamp(config.timeoutSeconds, 1, 3600);
       const long connectTimeout = std::min<long>(10, timeout);
-      if (!setOption(CURLOPT_URL, url.c_str()) || !setOption(CURLOPT_POST, 1L)
+      if (!setOption(CURLOPT_URL, url.c_str())
+          || !setOption(CURLOPT_POST, 1L)
           || !setOption(CURLOPT_POSTFIELDS, body.data())
           || !setOption(CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(body.size()))
-          || !setOption(CURLOPT_HTTPHEADER, headers.get()) || !setOption(CURLOPT_NOSIGNAL, 1L)
-          || !setOption(CURLOPT_TIMEOUT, timeout) || !setOption(CURLOPT_CONNECTTIMEOUT, connectTimeout)
-          || !setOption(CURLOPT_FOLLOWLOCATION, 0L) || !setOption(CURLOPT_PROTOCOLS_STR, "http,https")
-          || !setOption(CURLOPT_ACCEPT_ENCODING, "") || !setOption(CURLOPT_WRITEFUNCTION, &writeBody)
-          || !setOption(CURLOPT_WRITEDATA, &response) || !setOption(CURLOPT_XFERINFOFUNCTION, &progressCancel)
-          || !setOption(CURLOPT_XFERINFODATA, &response.cancel) || !setOption(CURLOPT_NOPROGRESS, 0L)) {
+          || !setOption(CURLOPT_HTTPHEADER, headers.get())
+          || !setOption(CURLOPT_NOSIGNAL, 1L)
+          || !setOption(CURLOPT_TIMEOUT, timeout)
+          || !setOption(CURLOPT_CONNECTTIMEOUT, connectTimeout)
+          || !setOption(CURLOPT_FOLLOWLOCATION, 0L)
+          || !setOption(CURLOPT_PROTOCOLS_STR, "http,https")
+          || !setOption(CURLOPT_ACCEPT_ENCODING, "")
+          || !setOption(CURLOPT_WRITEFUNCTION, &writeBody)
+          || !setOption(CURLOPT_WRITEDATA, &response)
+          || !setOption(CURLOPT_XFERINFOFUNCTION, &progressCancel)
+          || !setOption(CURLOPT_XFERINFODATA, &response.cancel)
+          || !setOption(CURLOPT_NOPROGRESS, 0L)) {
         return std::unexpected(i18n::tr("ai.error.network", "detail", "could not configure request"));
       }
       const CURLcode code = curl_easy_perform(easy.get());
@@ -233,10 +243,9 @@ namespace luciole::ai {
 
     void postToMain(std::function<void()> task) {
       auto* heap = new std::function<void()>(std::move(task));
-      g_main_context_invoke_full(
-          g_main_context_default(), G_PRIORITY_DEFAULT, &runPosted, heap,
-          [](gpointer data) { delete static_cast<std::function<void()>*>(data); }
-      );
+      g_main_context_invoke_full(g_main_context_default(), G_PRIORITY_DEFAULT, &runPosted, heap, [](gpointer data) {
+        delete static_cast<std::function<void()>*>(data);
+      });
     }
   } // namespace
 
@@ -268,10 +277,12 @@ namespace luciole::ai {
   ) {
     auto handle = std::make_shared<AiRequestHandle>();
     std::thread([handle, config, systemPrompt = std::move(systemPrompt), messages = std::move(messages),
-                 callback = std::move(callback)]() mutable {
+                 callback = std::move(callback)] mutable {
       auto result = requestSync(config, systemPrompt, messages, handle);
       if (callback) {
-        postToMain([callback = std::move(callback), result = std::move(result)]() mutable { callback(std::move(result)); });
+        postToMain([callback = std::move(callback), result = std::move(result)] mutable {
+          callback(std::move(result));
+        });
       }
     }).detach();
     return handle;

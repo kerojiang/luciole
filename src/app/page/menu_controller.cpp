@@ -339,11 +339,14 @@ std::vector<ContextMenuControlEntry> MenuController::itemMenuEntries(const lucio
       entries.push_back({.id = DiskUsageTarget, .label = i18n::tr("actions.app.disk-usage"), .glyph = "chart-pie"});
     }
     // Samba sharing works on one real local folder per share (the reference script takes the first target).
-    if (single != nullptr && single->type == luciole::FileType::Directory && !single->symlink && singleLocation
-        && singleLocation->isNative() && singleLocation->nativePath() && m_page.smbShareAvailable()) {
-      entries.push_back(
-          {.id = ShareFolder, .label = i18n::tr("actions.menu.share-folder"), .glyph = "share"}
-      );
+    if (single != nullptr
+        && single->type == luciole::FileType::Directory
+        && !single->symlink
+        && singleLocation
+        && singleLocation->isNative()
+        && singleLocation->nativePath()
+        && m_page.smbShareAvailable()) {
+      entries.push_back({.id = ShareFolder, .label = i18n::tr("actions.menu.share-folder"), .glyph = "share"});
     }
   }
   addSeparator(entries);
@@ -423,7 +426,9 @@ void MenuController::openFileMenu(std::optional<luciole::EntryId> id, float x, f
         } else if (action == ShareFolder) {
           if (request.targets.size() == 1 && m_page.requestCurrent(request, luciole::ActionScope::Targets)) {
             const auto* entry = m_page.browser().model().entry(request.targets.front().id);
-            if (entry != nullptr && entry->type == luciole::FileType::Directory && !entry->symlink
+            if (entry != nullptr
+                && entry->type == luciole::FileType::Directory
+                && !entry->symlink
                 && entry->location().nativePath()) {
               m_page.openSmbShare(*entry->location().nativePath());
             }

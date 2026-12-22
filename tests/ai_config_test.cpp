@@ -16,7 +16,7 @@ namespace {
   struct Fixture {
     fs::path directory;
     Fixture() {
-auto pattern = (fs::temp_directory_path() / "luciole-ai-config-test-XXXXXX").native();
+      auto pattern = (fs::temp_directory_path() / "luciole-ai-config-test-XXXXXX").native();
       const char* created = ::mkdtemp(pattern.data());
       TEST_CHECK(created != nullptr);
       directory = created;

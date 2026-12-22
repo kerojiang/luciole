@@ -380,7 +380,8 @@ namespace {
     const auto& audio = preview.snapshot();
     TEST_CHECK(!audio.image && audio.media != nullptr && audio.mediaState.active);
     TEST_CHECK(
-        audio.status == luciole::PreviewStatus::Loading || audio.status == luciole::PreviewStatus::Ready
+        audio.status == luciole::PreviewStatus::Loading
+        || audio.status == luciole::PreviewStatus::Ready
         || audio.status == luciole::PreviewStatus::Error
     );
     const auto rotated = root / "rotated.mp4";

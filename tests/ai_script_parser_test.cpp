@@ -7,9 +7,7 @@
 namespace {
   using luciole::ai::parseAiScriptResponse;
 
-  bool contains(const std::string& text, std::string_view needle) {
-    return text.find(needle) != std::string::npos;
-  }
+  bool contains(const std::string& text, std::string_view needle) { return text.contains(needle); }
 
   void testPlainJson() {
     const auto parsed = parseAiScriptResponse(R"({

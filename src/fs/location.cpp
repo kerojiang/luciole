@@ -46,10 +46,10 @@ luciole::Location luciole::Location::fromUri(const std::string& uri) {
   const auto rest = uri.substr(uri.find(':') + 1);
   const bool admin = g_ascii_strcasecmp(scheme.get(), "admin") == 0;
   // GVfs serves WebDAV as dav:// and davs://; accept the common webdav:// spellings as aliases.
-  const std::string address = admin ? "admin:" + rest
+  const std::string address = admin                      ? "admin:" + rest
       : g_ascii_strcasecmp(scheme.get(), "webdav") == 0  ? "dav:" + rest
       : g_ascii_strcasecmp(scheme.get(), "webdavs") == 0 ? "davs:" + rest
-                                                          : uri;
+                                                         : uri;
   if (admin && !Location(address).isAdmin()) {
     throw std::invalid_argument(i18n::tr("location.admin.invalid-uri"));
   }

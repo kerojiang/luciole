@@ -3,10 +3,6 @@
 #include "core/log.h"
 #include "i18n/i18n.h"
 
-#include <glib.h>
-#include <mpv/client.h>
-#include <mpv/render.h>
-
 #include <algorithm>
 #include <atomic>
 #include <cmath>
@@ -14,6 +10,9 @@
 #include <cstdlib>
 #include <cstring>
 #include <format>
+#include <glib.h>
+#include <mpv/client.h>
+#include <mpv/render.h>
 #include <mutex>
 #include <thread>
 #include <utility>
@@ -30,7 +29,7 @@ namespace {
     if (width <= 0 || height <= 0) {
       return {320, 180};
     }
-    const double longest = static_cast<double>(std::max(width, height));
+    const auto longest = static_cast<double>(std::max(width, height));
     const double scale = std::min(1.0, static_cast<double>(std::clamp(side, kMinSide, kMaxSide)) / longest);
     const int outWidth = std::max(2, static_cast<int>(std::lround(static_cast<double>(width) * scale)));
     const int outHeight = std::max(2, static_cast<int>(std::lround(static_cast<double>(height) * scale)));
@@ -38,9 +37,16 @@ namespace {
   }
 
   bool sameState(const luciole::MediaState& a, const luciole::MediaState& b) {
-    return a.active == b.active && a.video == b.video && a.loaded == b.loaded && a.playing == b.playing
-        && a.ended == b.ended && a.frameReady == b.frameReady && a.width == b.width && a.height == b.height
-        && a.error == b.error && std::abs(a.duration - b.duration) < 0.001
+    return a.active == b.active
+        && a.video == b.video
+        && a.loaded == b.loaded
+        && a.playing == b.playing
+        && a.ended == b.ended
+        && a.frameReady == b.frameReady
+        && a.width == b.width
+        && a.height == b.height
+        && a.error == b.error
+        && std::abs(a.duration - b.duration) < 0.001
         && std::abs(a.position - b.position) < 0.018;
   }
 } // namespace
@@ -108,9 +114,7 @@ struct luciole::MediaPlayer::Impl : std::enable_shared_from_this<MediaPlayer::Im
     wakeCv.notify_one();
   }
 
-  static void onRenderUpdate(void* data) {
-    static_cast<Impl*>(data)->wakeRenderThread();
-  }
+  static void onRenderUpdate(void* data) { static_cast<Impl*>(data)->wakeRenderThread(); }
 
   static void destroyHolder(gpointer data) { delete static_cast<std::shared_ptr<Impl>*>(data); }
 
@@ -192,10 +196,8 @@ struct luciole::MediaPlayer::Impl : std::enable_shared_from_this<MediaPlayer::Im
     char format[] = "rgb0";
     void* pointer = scratch;
     mpv_render_param params[] = {
-        {MPV_RENDER_PARAM_SW_SIZE, &size[0]},
-        {MPV_RENDER_PARAM_SW_FORMAT, &format[0]},
-        {MPV_RENDER_PARAM_SW_STRIDE, &strideArg},
-        {MPV_RENDER_PARAM_SW_POINTER, pointer},
+        {MPV_RENDER_PARAM_SW_SIZE, &size[0]},     {MPV_RENDER_PARAM_SW_FORMAT, &format[0]},
+        {MPV_RENDER_PARAM_SW_STRIDE, &strideArg}, {MPV_RENDER_PARAM_SW_POINTER, pointer},
         {MPV_RENDER_PARAM_INVALID, nullptr},
     };
     const int result = mpv_render_context_render(render, params);
@@ -293,7 +295,9 @@ struct luciole::MediaPlayer::Impl : std::enable_shared_from_this<MediaPlayer::Im
     mpv_get_property(mpv, "pause", MPV_FORMAT_FLAG, &pause);
     mpv_get_property(mpv, "eof-reached", MPV_FORMAT_FLAG, &eof);
     mpv_get_property(mpv, "idle-active", MPV_FORMAT_FLAG, &idle);
-    if (!loadedFlag && idle != 0 && startUs > 0
+    if (!loadedFlag
+        && idle != 0
+        && startUs > 0
         && static_cast<double>(g_get_monotonic_time() - startUs) / G_USEC_PER_SEC > kLoadGraceSeconds) {
       errorText = i18n::tr("preview.status.media-failed");
       next.error = errorText;
@@ -306,14 +310,18 @@ struct luciole::MediaPlayer::Impl : std::enable_shared_from_this<MediaPlayer::Im
       std::int64_t displayW = 0;
       std::int64_t displayH = 0;
       if (mpv_get_property(mpv, "dwidth", MPV_FORMAT_INT64, &displayW) == 0
-          && mpv_get_property(mpv, "dheight", MPV_FORMAT_INT64, &displayH) == 0 && displayW > 0 && displayH > 0) {
+          && mpv_get_property(mpv, "dheight", MPV_FORMAT_INT64, &displayH) == 0
+          && displayW > 0
+          && displayH > 0) {
         width = static_cast<int>(displayW);
         height = static_cast<int>(displayH);
       } else {
         std::int64_t codedW = 0;
         std::int64_t codedH = 0;
         if (mpv_get_property(mpv, "width", MPV_FORMAT_INT64, &codedW) == 0
-            && mpv_get_property(mpv, "height", MPV_FORMAT_INT64, &codedH) == 0 && codedW > 0 && codedH > 0) {
+            && mpv_get_property(mpv, "height", MPV_FORMAT_INT64, &codedH) == 0
+            && codedW > 0
+            && codedH > 0) {
           width = static_cast<int>(codedW);
           height = static_cast<int>(codedH);
         }
@@ -429,9 +437,7 @@ void luciole::MediaPlayer::setChangedCallback(std::function<void()> changed) {
   m_impl->changedCallback = std::move(changed);
 }
 
-void luciole::MediaPlayer::setFrameCallback(std::function<void()> frame) {
-  m_impl->frameCallback = std::move(frame);
-}
+void luciole::MediaPlayer::setFrameCallback(std::function<void()> frame) { m_impl->frameCallback = std::move(frame); }
 
 void luciole::MediaPlayer::open(const std::string& path, bool video, bool autoplay, int sideBound) {
   auto& self = *m_impl;
@@ -462,7 +468,7 @@ void luciole::MediaPlayer::open(const std::string& path, bool video, bool autopl
     failed.error = self.errorText;
     {
       std::scoped_lock lock(self.stateMutex);
-      self.state = failed;
+      self.state = std::move(failed);
     }
     if (self.changedCallback) {
       self.changedCallback();
@@ -497,7 +503,7 @@ void luciole::MediaPlayer::open(const std::string& path, bool video, bool autopl
     failed.error = self.errorText;
     {
       std::scoped_lock lock(self.stateMutex);
-      self.state = failed;
+      self.state = std::move(failed);
     }
     if (self.changedCallback) {
       self.changedCallback();
@@ -519,7 +525,7 @@ void luciole::MediaPlayer::open(const std::string& path, bool video, bool autopl
     failed.error = self.errorText;
     {
       std::scoped_lock lock(self.stateMutex);
-      self.state = failed;
+      self.state = std::move(failed);
     }
     if (self.changedCallback) {
       self.changedCallback();

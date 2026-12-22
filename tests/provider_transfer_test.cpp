@@ -1515,8 +1515,8 @@ int main(int argc, char** argv) {
     }
     for (const auto* uri :
          {"smb://server/share", "dav://server/files", "davs://server/files", "dav+sd://server/_webdav._tcp.local",
-          "davs+sd://server/_webdavs._tcp.local", "ftp://server/files", "ftps://server/files",
-          "ftpis://server/files", "sftp://server/files", "nfs://server/export"}) {
+          "davs+sd://server/_webdavs._tcp.local", "ftp://server/files", "ftps://server/files", "ftpis://server/files",
+          "sftp://server/files", "nfs://server/export"}) {
       TEST_CHECK(transferLocationSupported(Location::fromUri(uri)));
     }
     // Common WebDAV spellings map onto the GVfs dav:// and davs:// schemes.

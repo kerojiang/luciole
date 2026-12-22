@@ -200,8 +200,9 @@ luciole::archive_work::sevenZipCatalog(Input& input, Work& work, const Passwords
   const auto outputLimit = work.limits.maxEntries > (maximum - work.limits.maxMetadataBytes) / recordBytes
       ? maximum
       : work.limits.maxMetadataBytes + work.limits.maxEntries * recordBytes;
-  const std::vector<std::string> arguments{"l",     "-slt",           "-ba", "-t" + std::string(type), "-bsp0",
-                                           "-bse1", std::string(kArchiveProviderSource)};
+  const std::vector<std::string> arguments{
+      "l", "-slt", "-ba", "-t" + std::string(type), "-bsp0", "-bse1", std::string(kArchiveProviderSource)
+  };
   for (const auto password : attempts(passwords)) {
     work.check();
     const auto result = run(input, work, password, arguments, outputLimit, 0);
@@ -230,7 +231,7 @@ void luciole::archive_work::extractSevenZip(
   for (const auto& name : names) {
     arguments.push_back(std::string(kSevenZipLiteralInclude) + name);
   }
-  arguments.emplace_back(std::string(kArchiveProviderSource));
+  arguments.emplace_back(kArchiveProviderSource);
   for (const auto password : attempts(passwords)) {
     work.check();
     // A failed attempt may leave partial output; every attempt starts empty.

@@ -45,7 +45,7 @@ namespace {
 
   void testScanHosts() {
     // A /24 interface scans .1-.254 and skips its own address and network/broadcast addresses.
-    const auto classC = scanHosts(0xc0a8026fu, 0xffffff00u); // 192.168.2.111/24
+    const auto classC = scanHosts(0xc0a8026fU, 0xffffff00U); // 192.168.2.111/24
     TEST_CHECK(classC.size() == 253);
     TEST_CHECK(contains(classC, "192.168.2.1"));
     TEST_CHECK(contains(classC, "192.168.2.254"));
@@ -54,7 +54,7 @@ namespace {
     TEST_CHECK(!contains(classC, "192.168.2.255"));
 
     // A /25 interface only scans its own half.
-    const auto classHalf = scanHosts(0xc0a8020au, 0xffffff80u); // 192.168.2.10/25
+    const auto classHalf = scanHosts(0xc0a8020aU, 0xffffff80U); // 192.168.2.10/25
     TEST_CHECK(classHalf.size() == 125);
     TEST_CHECK(contains(classHalf, "192.168.2.1"));
     TEST_CHECK(contains(classHalf, "192.168.2.126"));
@@ -63,7 +63,7 @@ namespace {
     TEST_CHECK(!contains(classHalf, "192.168.2.128"));
 
     // A wide /16 interface is capped to the /24 block containing the local address.
-    const auto wide = scanHosts(0xac10050au, 0xffff0000u); // 172.16.5.10/16
+    const auto wide = scanHosts(0xac10050aU, 0xffff0000U); // 172.16.5.10/16
     TEST_CHECK(wide.size() == 253);
     TEST_CHECK(contains(wide, "172.16.5.1"));
     TEST_CHECK(contains(wide, "172.16.5.254"));
@@ -71,13 +71,13 @@ namespace {
     TEST_CHECK(!contains(wide, "172.16.6.1"));
 
     // Tiny subnets scan only their usable hosts.
-    const auto small = scanHosts(0xc0a8020au, 0xfffffffcu); // 192.168.2.10/30 (.8-.11)
+    const auto small = scanHosts(0xc0a8020aU, 0xfffffffcU); // 192.168.2.10/30 (.8-.11)
     TEST_CHECK(small.size() == 1);
     TEST_CHECK(small[0] == "192.168.2.9");
-    TEST_CHECK(scanHosts(0xc0a8020au, 0xfffffffeu).empty()); // /31
-    TEST_CHECK(scanHosts(0xc0a8020au, 0xffffffffu).empty()); // /32
-    TEST_CHECK(scanHosts(0x7f000005u, 0xff000000u).empty()); // 127.0.0.5/8 loopback only
-    TEST_CHECK(scanHosts(0xa9fe0105u, 0xffff0000u).empty()); // 169.254.1.5/16 link-local only
+    TEST_CHECK(scanHosts(0xc0a8020aU, 0xfffffffeU).empty()); // /31
+    TEST_CHECK(scanHosts(0xc0a8020aU, 0xffffffffU).empty()); // /32
+    TEST_CHECK(scanHosts(0x7f000005U, 0xff000000U).empty()); // 127.0.0.5/8 loopback only
+    TEST_CHECK(scanHosts(0xa9fe0105U, 0xffff0000U).empty()); // 169.254.1.5/16 link-local only
   }
 
   void testWebDavResponse() {
@@ -90,7 +90,7 @@ namespace {
   }
 
   void testParseMountExports() {
-    constexpr std::uint32_t xid = 0x12345678u;
+    constexpr std::uint32_t xid = 0x12345678U;
     {
       auto reply = rpcSuccess(xid);
       putU32(reply, 0); // MNT3_OK
@@ -127,7 +127,7 @@ namespace {
       TEST_CHECK(paths.empty());
     }
     {
-      auto reply = rpcSuccess(xid ^ 1u);
+      auto reply = rpcSuccess(xid ^ 1U);
       putU32(reply, 0);
       putU32(reply, 0);
       TEST_CHECK(parseMountExports(reply, xid, true).empty());

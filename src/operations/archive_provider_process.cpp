@@ -8,8 +8,8 @@
 #include <cerrno>
 #include <condition_variable>
 #include <csignal>
-#include <filesystem>
 #include <fcntl.h>
+#include <filesystem>
 #include <mutex>
 #include <ranges>
 #include <sys/ioctl.h>
@@ -342,7 +342,9 @@ std::optional<int> luciole::archive_work::runArchiveProvider(
       if (!argument) {
         break;
       }
-      replacedArguments.push_back(std::string_view(argument) == kArchiveProviderSource ? sourcePath : std::string(argument));
+      replacedArguments.push_back(
+          std::string_view(argument) == kArchiveProviderSource ? sourcePath : std::string(argument)
+      );
     }
     spawnArguments.reserve(replacedArguments.size() + 1);
     for (auto& argument : replacedArguments) {

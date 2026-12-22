@@ -83,8 +83,10 @@ namespace {
   }
   void destinationName(const Location& parent, std::string_view name) {
     const bool smb = parent.uri().starts_with("smb:"),
-               dav = parent.uri().starts_with("dav:") || parent.uri().starts_with("davs:")
-                   || parent.uri().starts_with("dav+sd:") || parent.uri().starts_with("davs+sd:");
+               dav = parent.uri().starts_with("dav:")
+        || parent.uri().starts_with("davs:")
+        || parent.uri().starts_with("dav+sd:")
+        || parent.uri().starts_with("davs+sd:");
     if ((smb || dav || parent.uri().starts_with("afc:") || transferDeviceDestination(parent))
         && !g_utf8_validate(name.data(), static_cast<gssize>(name.size()), nullptr)) {
       throwFileError(FileErrorKind::InvalidArgument, i18n::tr("transfer.provider.name-not-utf8"));

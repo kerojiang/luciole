@@ -1,8 +1,8 @@
 #include "fs/smb_shares.h"
 
 #include <algorithm>
-#include <chrono>
 #include <cctype>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
@@ -48,7 +48,7 @@ namespace luciole {
 
     struct Cache {
       std::mutex mutex;
-      std::chrono::steady_clock::time_point loadedAt{};
+      std::chrono::steady_clock::time_point loadedAt;
       bool loaded = false;
       std::vector<SmbShare> shares;
       std::unordered_set<std::string> paths;
@@ -84,7 +84,8 @@ namespace luciole {
     std::size_t offset = 0;
     while (offset < contents.size()) {
       const auto end = contents.find('\n', offset);
-      const auto line = trim(contents.substr(offset, end == std::string_view::npos ? std::string_view::npos : end - offset));
+      const auto line =
+          trim(contents.substr(offset, end == std::string_view::npos ? std::string_view::npos : end - offset));
       offset = end == std::string_view::npos ? contents.size() : end + 1;
       if (line.empty() || line.front() == '#' || line.front() == ';' || line.front() == '[') {
         continue;
@@ -100,7 +101,7 @@ namespace luciole {
       } else if (key == "comment") {
         share.comment = value;
       } else if (key == "usershare_acl") {
-        share.writable = lowercase(value).find(":f") != std::string::npos;
+        share.writable = lowercase(value).contains(":f");
       } else if (key == "guest_ok") {
         share.guest = lowercase(value) == "y";
       }

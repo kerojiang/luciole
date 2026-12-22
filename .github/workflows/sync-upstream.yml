@@ -158,7 +158,9 @@ jobs:
             echo "Open issue #$existing already tracks this conflict." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file /tmp/merge-conflict.md
+          if ! gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file /tmp/merge-conflict.md; then
+            echo '::warning::Could not create a tracking issue; see the workflow log and step summary.'
+          fi
 
       - name: Build and test
         id: test
@@ -181,7 +183,9 @@ jobs:
             echo "Open issue #$existing already tracks this failure." >> "$GITHUB_STEP_SUMMARY"
             exit 0
           fi
-          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "Building or testing \`main\` after upstream \`$TAG\` failed in [this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID). \`main\` was not pushed and no release was published. Fix the failure on \`main\` (or run the workflow again after the failure is resolved); the next successful run continues automatically."
+          if ! gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "Building or testing \`main\` after upstream \`$TAG\` failed in [this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID). \`main\` was not pushed and no release was published. Fix the failure on \`main\` (or run the workflow again after the failure is resolved); the next successful run continues automatically."; then
+            echo '::warning::Could not create a tracking issue; see the workflow log and step summary.'
+          fi
 
       - name: Push main
         if: needs.check.outputs.merge == 'true'

@@ -21,7 +21,7 @@ namespace {
   struct Fixture {
     fs::path directory;
     Fixture() {
-auto pattern = (fs::temp_directory_path() / "luciole-ai-exec-test-XXXXXX").native();
+      auto pattern = (fs::temp_directory_path() / "luciole-ai-exec-test-XXXXXX").native();
       const char* created = ::mkdtemp(pattern.data());
       TEST_CHECK(created != nullptr);
       directory = created;
@@ -63,7 +63,7 @@ auto pattern = (fs::temp_directory_path() / "luciole-ai-exec-test-XXXXXX").nativ
     const auto result = AiExecutor::executeBlocking(testConfig(), fixture.directory, "bash", "echo hi\n", false, false);
     TEST_CHECK(result.exitCode == -1);
     TEST_CHECK(result.stdoutText.empty());
-    TEST_CHECK(result.stderrText.find("confirmation") != std::string::npos);
+    TEST_CHECK(result.stderrText.contains("confirmation"));
   }
 
   void testEcho() {
@@ -79,20 +79,20 @@ auto pattern = (fs::temp_directory_path() / "luciole-ai-exec-test-XXXXXX").nativ
 
   void testStderrAndExitCode() {
     Fixture fixture;
-    const auto result = AiExecutor::executeBlocking(
-        testConfig(), fixture.directory, "bash", "echo oops >&2\nexit 3\n", false, true
-    );
+    const auto result =
+        AiExecutor::executeBlocking(testConfig(), fixture.directory, "bash", "echo oops >&2\nexit 3\n", false, true);
     TEST_CHECK(result.exitCode == 3);
-    TEST_CHECK(result.stderrText.find("oops") != std::string::npos);
+    TEST_CHECK(result.stderrText.contains("oops"));
   }
 
   void testPython() {
     Fixture fixture;
     const auto result = AiExecutor::executeBlocking(
-        testConfig(), fixture.directory, "python", "import os\nprint('py-cwd=' + os.path.basename(os.getcwd()))\n", false, true
+        testConfig(), fixture.directory, "python", "import os\nprint('py-cwd=' + os.path.basename(os.getcwd()))\n",
+        false, true
     );
     TEST_CHECK(result.exitCode == 0);
-    TEST_CHECK(result.stdoutText.find("py-cwd=" + fixture.directory.filename().string()) != std::string::npos);
+    TEST_CHECK(result.stdoutText.contains("py-cwd=" + fixture.directory.filename().string()));
   }
 
   void testDryRunBashDoesNotTouchFiles() {
@@ -100,8 +100,8 @@ auto pattern = (fs::temp_directory_path() / "luciole-ai-exec-test-XXXXXX").nativ
     const std::string script = "#!/usr/bin/env bash\nset -euo pipefail\nmkdir -p made\ntouch made/file.txt\n";
     const auto dry = AiExecutor::executeBlocking(testConfig(), fixture.directory, "bash", script, true, true);
     TEST_CHECK(dry.exitCode == 0);
-    TEST_CHECK(dry.stdoutText.find("Would create directory") != std::string::npos);
-    TEST_CHECK(dry.stdoutText.find("Would touch") != std::string::npos);
+    TEST_CHECK(dry.stdoutText.contains("Would create directory"));
+    TEST_CHECK(dry.stdoutText.contains("Would touch"));
     TEST_CHECK(!fs::exists(fixture.directory / "made"));
 
     const auto real = AiExecutor::executeBlocking(testConfig(), fixture.directory, "bash", script, false, true);
@@ -111,15 +111,14 @@ auto pattern = (fs::temp_directory_path() / "luciole-ai-exec-test-XXXXXX").nativ
 
   void testDryRunPythonDoesNotTouchFiles() {
     Fixture fixture;
-    const std::string script =
-        "import os\n"
-        "os.makedirs('pydir', exist_ok=True)\n"
-        "with open('pydir/a.txt', 'w') as handle:\n"
-        "    handle.write('x')\n";
+    const std::string script = "import os\n"
+                               "os.makedirs('pydir', exist_ok=True)\n"
+                               "with open('pydir/a.txt', 'w') as handle:\n"
+                               "    handle.write('x')\n";
     const auto dry = AiExecutor::executeBlocking(testConfig(), fixture.directory, "python", script, true, true);
     TEST_CHECK(dry.exitCode == 0);
-    TEST_CHECK(dry.stdoutText.find("Would create directory") != std::string::npos);
-    TEST_CHECK(dry.stdoutText.find("Would write") != std::string::npos);
+    TEST_CHECK(dry.stdoutText.contains("Would create directory"));
+    TEST_CHECK(dry.stdoutText.contains("Would write"));
     TEST_CHECK(!fs::exists(fixture.directory / "pydir"));
 
     const auto real = AiExecutor::executeBlocking(testConfig(), fixture.directory, "python", script, false, true);
@@ -132,13 +131,13 @@ auto pattern = (fs::temp_directory_path() / "luciole-ai-exec-test-XXXXXX").nativ
     AiConfig config = testConfig();
     config.timeoutSeconds = 1;
     const auto started = std::chrono::steady_clock::now();
-    const auto result = AiExecutor::executeBlocking(
-        config, fixture.directory, "python", "import time\ntime.sleep(5)\n", false, true
-    );
-    const auto elapsed = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count();
+    const auto result =
+        AiExecutor::executeBlocking(config, fixture.directory, "python", "import time\ntime.sleep(5)\n", false, true);
+    const auto elapsed =
+        std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - started).count();
     TEST_CHECK(result.timedOut);
     TEST_CHECK(result.exitCode != 0);
-    TEST_CHECK(result.stderrText.find("timed out") != std::string::npos);
+    TEST_CHECK(result.stderrText.contains("timed out"));
     TEST_CHECK(elapsed < 4);
   }
 
@@ -146,9 +145,8 @@ auto pattern = (fs::temp_directory_path() / "luciole-ai-exec-test-XXXXXX").nativ
     Fixture fixture;
     auto handle = std::make_shared<AiExecutionHandle>();
     handle->cancelled.store(true);
-    const auto result = AiExecutor::executeBlocking(
-        testConfig(), fixture.directory, "bash", "echo hi\n", false, true, handle
-    );
+    const auto result =
+        AiExecutor::executeBlocking(testConfig(), fixture.directory, "bash", "echo hi\n", false, true, handle);
     TEST_CHECK(result.cancelled);
     TEST_CHECK(result.exitCode == -1);
     TEST_CHECK(result.stdoutText.empty());

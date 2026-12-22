@@ -9,15 +9,17 @@
 namespace {
   using luciole::ai::AiConfig;
   using luciole::ai::AiScriptResult;
-  using luciole::ai::SafetyResult;
   using luciole::ai::checkAiScript;
+  using luciole::ai::SafetyResult;
 
   bool contains(const std::vector<std::string>& lines, std::string_view needle) {
-    return std::ranges::any_of(lines, [&](const std::string& line) { return line.find(needle) != std::string::npos; });
+    return std::ranges::any_of(lines, [&](const std::string& line) { return line.contains(needle); });
   }
 
   AiScriptResult bashScript(std::string script, std::string risk = "low") {
-    return AiScriptResult{.language = "bash", .script = std::move(script), .explanation = {}, .riskLevel = std::move(risk)};
+    return AiScriptResult{
+        .language = "bash", .script = std::move(script), .explanation = {}, .riskLevel = std::move(risk)
+    };
   }
 
   AiScriptResult pythonScript(std::string script) {
@@ -59,7 +61,7 @@ namespace {
     TEST_CHECK(stillBlocked.errors.empty());
 
     AiConfig custom = config;
-    custom.forbiddenCommands.push_back("chmod");
+    custom.forbiddenCommands.emplace_back("chmod");
     const auto customBlocked = checkAiScript(bashScript("chmod 600 file\n"), custom, "/tmp/work");
     TEST_CHECK(!customBlocked.allowed);
     TEST_CHECK(contains(customBlocked.errors, "Forbidden command: chmod"));
@@ -67,8 +69,7 @@ namespace {
     // A command removed from the list is allowed again.
     AiConfig withoutRm = config;
     withoutRm.forbiddenCommands.erase(
-        std::remove(withoutRm.forbiddenCommands.begin(), withoutRm.forbiddenCommands.end(), "rm"),
-        withoutRm.forbiddenCommands.end()
+        std::ranges::remove(withoutRm.forbiddenCommands, "rm").begin(), withoutRm.forbiddenCommands.end()
     );
     const auto rmAllowed = checkAiScript(bashScript("rm -rf /tmp/example\n"), withoutRm, "/tmp/work");
     TEST_CHECK(rmAllowed.allowed);
@@ -142,9 +143,8 @@ namespace {
   void testPython() {
     const AiConfig config;
     // Python may spawn subprocesses; only commands listed as forbidden are blocked.
-    const auto shellOut = checkAiScript(
-        pythonScript("import subprocess\nsubprocess.run(['ls'])\n"), config, "/tmp/work"
-    );
+    const auto shellOut =
+        checkAiScript(pythonScript("import subprocess\nsubprocess.run(['ls'])\n"), config, "/tmp/work");
     TEST_CHECK(shellOut.allowed);
     TEST_CHECK(shellOut.errors.empty());
 
@@ -158,7 +158,8 @@ namespace {
     TEST_CHECK(!subprocessSudo.allowed);
     TEST_CHECK(contains(subprocessSudo.errors, "Forbidden command: sudo"));
 
-    const auto osSystemSudo = checkAiScript(pythonScript("import os\nos.system('sudo apt update')\n"), config, "/tmp/work");
+    const auto osSystemSudo =
+        checkAiScript(pythonScript("import os\nos.system('sudo apt update')\n"), config, "/tmp/work");
     TEST_CHECK(!osSystemSudo.allowed);
     TEST_CHECK(contains(osSystemSudo.errors, "Forbidden command: sudo"));
 
@@ -168,9 +169,8 @@ namespace {
     TEST_CHECK(!shellStringRm.allowed);
     TEST_CHECK(contains(shellStringRm.errors, "Forbidden command: rm"));
 
-    const auto nestedShell = checkAiScript(
-        pythonScript("import os\nos.system(\"bash -c 'sudo ls'\")\n"), config, "/tmp/work"
-    );
+    const auto nestedShell =
+        checkAiScript(pythonScript("import os\nos.system(\"bash -c 'sudo ls'\")\n"), config, "/tmp/work");
     TEST_CHECK(!nestedShell.allowed);
     TEST_CHECK(contains(nestedShell.errors, "Forbidden command: sudo"));
 
@@ -184,9 +184,7 @@ namespace {
     // An emptied forbidden list allows every command.
     AiConfig cleared = config;
     cleared.forbiddenCommands.clear();
-    const auto clearedSudo = checkAiScript(
-        pythonScript("import os\nos.system('sudo ls')\n"), cleared, "/tmp/work"
-    );
+    const auto clearedSudo = checkAiScript(pythonScript("import os\nos.system('sudo ls')\n"), cleared, "/tmp/work");
     TEST_CHECK(clearedSudo.allowed);
     TEST_CHECK(clearedSudo.errors.empty());
 
@@ -195,9 +193,8 @@ namespace {
     TEST_CHECK(network.allowed);
     TEST_CHECK(network.errors.empty());
 
-    const auto safe = checkAiScript(
-        pythonScript("import os\nos.makedirs('out', exist_ok=True)\n"), config, "/tmp/work"
-    );
+    const auto safe =
+        checkAiScript(pythonScript("import os\nos.makedirs('out', exist_ok=True)\n"), config, "/tmp/work");
     TEST_CHECK(safe.allowed);
     TEST_CHECK(contains(safe.warnings, "writes to files"));
   }
@@ -249,7 +246,8 @@ done
     TEST_CHECK(!empty.errors.empty());
 
     const auto unsupported = checkAiScript(
-        AiScriptResult{.language = "ruby", .script = "puts 'hi'", .explanation = {}, .riskLevel = "low"}, config, "/tmp/work"
+        AiScriptResult{.language = "ruby", .script = "puts 'hi'", .explanation = {}, .riskLevel = "low"}, config,
+        "/tmp/work"
     );
     TEST_CHECK(!unsupported.allowed);
     TEST_CHECK(contains(unsupported.errors, "Unsupported script language: ruby"));

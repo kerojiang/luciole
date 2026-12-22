@@ -1872,9 +1872,11 @@ namespace {
     const bool hasRarCli = rarCli != nullptr;
     g_free(const_cast<gchar*>(rarCli));
     TEST_CHECK(
-        std::ranges::any_of(luciole::archiveFormats(), [](const auto& format) {
-          return format.format == luciole::ArchiveFormat::Rar && format.suffix == ".rar";
-        }) == hasRarCli
+        std::ranges::any_of(
+            luciole::archiveFormats(),
+            [](const auto& format) { return format.format == luciole::ArchiveFormat::Rar && format.suffix == ".rar"; }
+        )
+        == hasRarCli
     );
     for (const auto& reference : rar_fixtures::archives) {
       const auto source = fixture.root / (std::string(reference.name) + ".rar");

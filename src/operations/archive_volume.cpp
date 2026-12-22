@@ -7,7 +7,8 @@ namespace {
   constexpr std::size_t kMaxVolumeDigits = 9;
 
   std::string_view trimSpace(std::string_view text) {
-    while (!text.empty() && (text.front() == ' ' || text.front() == '\t' || text.front() == '\n' || text.front() == '\r')) {
+    while (!text.empty()
+           && (text.front() == ' ' || text.front() == '\t' || text.front() == '\n' || text.front() == '\r')) {
       text.remove_prefix(1);
     }
     while (!text.empty() && (text.back() == ' ' || text.back() == '\t' || text.back() == '\n' || text.back() == '\r')) {
@@ -20,24 +21,24 @@ namespace {
 namespace luciole {
   std::string_view archiveVolumeUnitSuffix(ArchiveVolumeUnit unit) {
     switch (unit) {
-      case ArchiveVolumeUnit::Kilobyte:
-        return "k";
-      case ArchiveVolumeUnit::Megabyte:
-        return "m";
-      case ArchiveVolumeUnit::Gigabyte:
-        return "g";
+    case ArchiveVolumeUnit::Kilobyte:
+      return "k";
+    case ArchiveVolumeUnit::Megabyte:
+      return "m";
+    case ArchiveVolumeUnit::Gigabyte:
+      return "g";
     }
     return "m";
   }
 
   std::string_view archiveVolumeUnitLabel(ArchiveVolumeUnit unit) {
     switch (unit) {
-      case ArchiveVolumeUnit::Kilobyte:
-        return "KB";
-      case ArchiveVolumeUnit::Megabyte:
-        return "MB";
-      case ArchiveVolumeUnit::Gigabyte:
-        return "GB";
+    case ArchiveVolumeUnit::Kilobyte:
+      return "KB";
+    case ArchiveVolumeUnit::Megabyte:
+      return "MB";
+    case ArchiveVolumeUnit::Gigabyte:
+      return "GB";
     }
     return "MB";
   }

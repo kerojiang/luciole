@@ -236,16 +236,18 @@ namespace luciole::ai {
     }
   }
 
-  void AiConfigService::onMonitorChanged(
-      GFileMonitor*, GFile* file, GFile* other, GFileMonitorEvent event, gpointer data
-  ) {
+  void
+  AiConfigService::onMonitorChanged(GFileMonitor*, GFile* file, GFile* other, GFileMonitorEvent event, gpointer data) {
     auto* self = static_cast<AiConfigService*>(data);
     if (self == nullptr) {
       return;
     }
-    if (event == G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT || event == G_FILE_MONITOR_EVENT_DELETED
-        || event == G_FILE_MONITOR_EVENT_CREATED || event == G_FILE_MONITOR_EVENT_MOVED_IN
-        || event == G_FILE_MONITOR_EVENT_MOVED || event == G_FILE_MONITOR_EVENT_RENAMED) {
+    if (event == G_FILE_MONITOR_EVENT_CHANGES_DONE_HINT
+        || event == G_FILE_MONITOR_EVENT_DELETED
+        || event == G_FILE_MONITOR_EVENT_CREATED
+        || event == G_FILE_MONITOR_EVENT_MOVED_IN
+        || event == G_FILE_MONITOR_EVENT_MOVED
+        || event == G_FILE_MONITOR_EVENT_RENAMED) {
       const std::string target = self->m_paths.base.filename().string();
       const auto matches = [&target](GFile* candidate) {
         if (candidate == nullptr) {
