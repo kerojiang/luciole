@@ -1,0 +1,321 @@
+name: Upstream sync
+
+# Upstream releases are detected by polling upstream tags on a schedule: GitHub
+# Actions cannot subscribe to events from another repository.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  issues: write
+
+concurrency:
+  group: upstream-sync
+  cancel-in-progress: false
+
+env:
+  UPSTREAM_URL: https://github.com/noctalia-dev/luciole.git
+  UPSTREAM_WEB: https://github.com/noctalia-dev/luciole
+
+jobs:
+  check:
+    name: Check upstream release
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.detect.outputs.tag }}
+      merge: ${{ steps.detect.outputs.merge }}
+      release: ${{ steps.detect.outputs.release }}
+    steps:
+      - name: Check out main
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Detect required work
+        id: detect
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          git remote add upstream "$UPSTREAM_URL"
+          git fetch --tags upstream
+          latest="$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n1)"
+          if [[ -z "$latest" ]]; then
+            echo '::error::No upstream release tag found'
+            exit 1
+          fi
+          merge=false
+          if ! git merge-base --is-ancestor "$latest" HEAD; then
+            merge=true
+          fi
+          release=false
+          if ! gh release view "fork-$latest" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            release=true
+          fi
+          echo "tag=$latest" >> "$GITHUB_OUTPUT"
+          echo "merge=$merge" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          {
+            echo '### Upstream sync check'
+            echo "- Latest upstream release: \`$latest\`"
+            echo "- Merge needed: \`$merge\`"
+            echo "- Release needed: \`$release\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  sync:
+    name: Merge, build, test and publish
+    needs: check
+    if: needs.check.outputs.merge == 'true' || needs.check.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    container:
+      image: archlinux:latest
+    steps:
+      - name: Install build dependencies
+        run: |
+          pacman -Syu --noconfirm --needed \
+            base-devel git meson ninja pkgconf ccache zstd rsync \
+            wayland wayland-protocols \
+            libglvnd freetype2 fontconfig noto-fonts \
+            cairo pango harfbuzz \
+            libxkbcommon glib2 glib-networking gvfs dbus shared-mime-info \
+            gdk-pixbuf2 glycin libheif libwebp librsvg libpng \
+            tomlplusplus acl libarchive xz curl libxml2 \
+            nlohmann-json stb mpv \
+            python ffmpeg ffmpegthumbnailer poppler 7zip bat \
+            just clang mold github-cli
+
+      - name: Check out main
+        uses: actions/checkout@v6
+        with:
+          ref: main
+          fetch-depth: 0
+          token: ${{ secrets.SYNC_TOKEN || github.token }}
+
+      - name: Prepare git
+        run: |
+          set -euo pipefail
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git remote add upstream "$UPSTREAM_URL" || true
+          git fetch --tags upstream
+
+      - name: Merge upstream release
+        id: merge
+        if: needs.check.outputs.merge == 'true'
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if git merge --no-ff --no-edit -m "Merge upstream $TAG into fork" "$TAG"; then
+            exit 0
+          fi
+          files="$(git diff --name-only --diff-filter=U || true)"
+          git merge --abort || true
+          {
+            echo "Automatic merge of upstream \`$TAG\` into \`main\` failed."
+            echo
+            echo 'Conflicting files:'
+            echo '```'
+            echo "${files:-<unknown>}"
+            echo '```'
+            echo
+            echo 'Resolve locally:'
+            echo '```sh'
+            echo 'git fetch upstream --tags'
+            echo "git merge $TAG"
+            echo '# resolve conflicts, run tests, then:'
+            echo 'git push origin main'
+            echo '```'
+            echo
+            echo "Once \`main\` contains \`$TAG\`, the next Upstream sync run builds and publishes \`fork-$TAG\` automatically; or run the workflow manually."
+            echo
+            echo "Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
+          } > /tmp/merge-conflict.md
+          cat /tmp/merge-conflict.md >> "$GITHUB_STEP_SUMMARY"
+          exit 1
+
+      - name: Report merge conflict
+        if: failure() && steps.merge.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          if [[ ! -f /tmp/merge-conflict.md ]]; then
+            echo 'Merge step failed before conflict details were recorded.'
+            exit 0
+          fi
+          title="Upstream $TAG merge conflict"
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
+            --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -n1 || true)"
+          if [[ -n "$existing" ]]; then
+            echo "Open issue #$existing already tracks this conflict." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body-file /tmp/merge-conflict.md
+
+      - name: Build and test
+        id: test
+        run: |
+          set -euo pipefail
+          just build
+          just test debug
+
+      - name: Report build or test failure
+        if: failure() && steps.test.outcome == 'failure'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          title="Upstream $TAG build or test failure"
+          existing="$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --limit 100 \
+            --json number,title --jq ".[] | select(.title == \"$title\") | .number" | head -n1 || true)"
+          if [[ -n "$existing" ]]; then
+            echo "Open issue #$existing already tracks this failure." >> "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          gh issue create --repo "$GITHUB_REPOSITORY" --title "$title" --body "Building or testing \`main\` after upstream \`$TAG\` failed in [this run]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID). \`main\` was not pushed and no release was published. Fix the failure on \`main\` (or run the workflow again after the failure is resolved); the next successful run continues automatically."
+
+      - name: Push main
+        if: needs.check.outputs.merge == 'true'
+        run: |
+          set -euo pipefail
+          git push origin HEAD:main
+
+      - name: Build release and assemble assets
+        id: package
+        env:
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          version="$(cat VERSION)"
+          if [[ "$TAG" != "v$version" ]]; then
+            echo "::error::Upstream tag $TAG does not match VERSION $version"
+            exit 1
+          fi
+          revision="$(git rev-parse --short=12 HEAD)"
+
+          id -u builder >/dev/null 2>&1 || useradd -m builder
+          rm -rf /home/builder/src /home/builder/pkgroot /home/builder/pkgsrc /home/builder/out
+          mkdir -p /home/builder/out/src /home/builder/pkgsrc
+          rsync -a \
+            --exclude='.git' \
+            --exclude='build-*' \
+            --exclude='pkgroot' \
+            --exclude='.ccache' \
+            ./ /home/builder/src/
+          rsync -a \
+            --exclude='.git' \
+            --exclude='.github' \
+            --exclude='nix' \
+            --exclude='flake.nix' \
+            --exclude='flake.lock' \
+            --exclude='build-*' \
+            --exclude='result*' \
+            ./ "/home/builder/out/src/luciole-fork-${version}/"
+          tar -C /home/builder/out/src -czf "/home/builder/out/luciole-fork-${version}-src.tar.gz" "luciole-fork-${version}"
+          rm -rf /home/builder/out/src
+          chown -R builder:builder /home/builder
+
+          runuser -u builder -- env HOME=/home/builder bash -euo pipefail -c "
+            cd /home/builder/src
+            meson setup build-arch --buildtype=release --prefix=/usr \
+              -Dtests=disabled -Dnative_optimizations=false \
+              -Dbuild_revision=${revision}
+            meson compile -C build-arch
+            DESTDIR=/home/builder/pkgroot meson install --no-rebuild -C build-arch
+          "
+
+          tar --zstd -cf "/home/builder/out/luciole-fork-${version}-x86_64.tar.zst" -C /home/builder/pkgroot usr
+
+          cat > /home/builder/pkgsrc/PKGBUILD <<EOF
+          pkgname=luciole-fork
+          pkgver=${version}
+          pkgrel=1
+          pkgdesc="Luciole fork with AI assistant and network improvements"
+          arch=('x86_64')
+          url="https://github.com/${GITHUB_REPOSITORY}"
+          license=('MIT')
+          depends=('acl' 'adwaita-icon-theme' 'cairo' 'curl' 'dconf' 'fontconfig' 'freetype2' 'gdk-pixbuf2' 'glib2' 'glibc' 'gsettings-desktop-schemas' 'gvfs' 'harfbuzz' 'hicolor-icon-theme' 'libarchive' 'libgcc' 'libglvnd' 'libpng' 'librsvg' 'libstdc++' 'libxkbcommon' 'libxml2' 'mpv' 'pango' 'shared-mime-info' 'tomlplusplus' 'wayland' 'xz')
+          optdepends=('ffmpeg: video and audio thumbnails and metadata' 'ffmpegthumbnailer: filmstrip edges on video thumbnails' 'poppler: PDF thumbnails and metadata' '7zip: encrypted 7z archives' 'gvfs-smb: SMB network locations' 'gvfs-dnssd: WebDAV and DNS-SD network discovery' 'gvfs-mtp: MTP support for phones and media devices' 'gvfs-afc: AFC support for iPhones and iPads' 'glib-networking: secure WebDAV (TLS)' 'xdg-terminal-exec: automatic terminal selection' 'xdg-desktop-portal: use Luciole as the Open and Save file picker')
+          package() {
+            DESTDIR="\$pkgdir" meson install --no-rebuild -C /home/builder/src/build-arch
+          }
+          EOF
+          chown -R builder:builder /home/builder/pkgsrc
+          runuser -u builder -- env HOME=/home/builder PKGDEST=/home/builder/out bash -euo pipefail -c '
+            cd /home/builder/pkgsrc
+            makepkg --force --nodeps --noconfirm
+          '
+
+          {
+            echo '### Built assets'
+            echo '```'
+            ls -la /home/builder/out
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Publish release
+        id: publish
+        if: needs.check.outputs.release == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.SYNC_TOKEN || github.token }}
+          TAG: ${{ needs.check.outputs.tag }}
+        run: |
+          set -euo pipefail
+          version="${TAG#v}"
+          fork_tag="fork-${TAG}"
+          out=/home/builder/out
+          assets=(
+            "$out/luciole-fork-${version}-1-x86_64.pkg.tar.zst"
+            "$out/luciole-fork-${version}-x86_64.tar.zst"
+            "$out/luciole-fork-${version}-src.tar.gz"
+          )
+          for asset in "${assets[@]}"; do
+            if [[ ! -f "$asset" ]]; then
+              echo "::error::Missing release asset $asset"
+              exit 1
+            fi
+          done
+
+          prev="$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | awk -v t="$TAG" 'p && $0 == t { print p; exit } { p = $0 }')"
+          {
+            echo "# Luciole fork ${TAG}"
+            echo
+            echo "Fork build of upstream release [${TAG}](${UPSTREAM_WEB}/releases/tag/${TAG}) at commit \`$(git rev-parse HEAD)\`."
+            echo
+            echo '## Upstream changes'
+            echo
+            if [[ -n "$prev" ]]; then
+              git log --no-merges --pretty=format:'- %s (%h)' "${prev}..${TAG}"
+            else
+              git log --no-merges --pretty=format:'- %s (%h)' "${TAG}"
+            fi
+            printf '\n\n## Fork changes\n\n'
+            git log --no-merges --pretty=format:'- %s (%h)' "upstream/main..HEAD"
+            printf '\n\n## Assets\n\n'
+            printf -- '- `%s` - Arch Linux package: `sudo pacman -U %s`\n' "luciole-fork-${version}-1-x86_64.pkg.tar.zst" "luciole-fork-${version}-1-x86_64.pkg.tar.zst"
+            printf -- '- `%s` - install tree: `sudo tar --zstd -xf %s -C /`\n' "luciole-fork-${version}-x86_64.tar.zst" "luciole-fork-${version}-x86_64.tar.zst"
+            printf -- '- `%s` - source archive\n' "luciole-fork-${version}-src.tar.gz"
+          } > /tmp/release-notes.md
+
+          if ! git rev-parse -q --verify "refs/tags/$fork_tag" >/dev/null; then
+            git tag -a "$fork_tag" -m "Luciole fork release ${TAG} (upstream ${TAG})" HEAD
+          fi
+          if [[ -z "$(git ls-remote --tags origin "refs/tags/$fork_tag")" ]]; then
+            git push origin "refs/tags/$fork_tag"
+          fi
+          if gh release view "$fork_tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$fork_tag" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
+          else
+            gh release create "$fork_tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "Luciole fork ${TAG}" --notes-file /tmp/release-notes.md "${assets[@]}"
+          fi
+          echo "Published: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${fork_tag}" >> "$GITHUB_STEP_SUMMARY"
