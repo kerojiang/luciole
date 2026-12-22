@@ -376,7 +376,13 @@ namespace {
         value(preview.snapshot().metadata, "Sample rate") == "44100 Hz"
         && value(preview.snapshot().metadata, "Audio depth") == "16-bit"
     );
-    TEST_CHECK(!preview.snapshot().image && preview.snapshot().status == luciole::PreviewStatus::Unavailable);
+    // Audio is shown through the in-window media player instead of producing a static preview image.
+    const auto& audio = preview.snapshot();
+    TEST_CHECK(!audio.image && audio.media != nullptr && audio.mediaState.active);
+    TEST_CHECK(
+        audio.status == luciole::PreviewStatus::Loading || audio.status == luciole::PreviewStatus::Ready
+        || audio.status == luciole::PreviewStatus::Error
+    );
     const auto rotated = root / "rotated.mp4";
     command(
         {"ffmpeg", "-nostdin", "-v", "error", "-display_rotation:v:0", "90", "-i", clip.native(), "-c", "copy",

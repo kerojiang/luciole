@@ -207,7 +207,10 @@ namespace {
       TEST_CHECK(metered.providePassword(request.id, "fixture-pass"));
       wait(metered, pump);
       TEST_CHECK(!metered.error());
-      TEST_CHECK(metered.totalBytes() == 0 && metered.totalItems() == 0);
+      // Provider-run unpacking now publishes the item total from the catalog and credits each item as it lands.
+      TEST_CHECK(known);
+      TEST_CHECK(metered.totalItems() == known->entries.size() && metered.completedItems() == metered.totalItems());
+      TEST_CHECK(metered.totalBytes() > 0);
     }
   }
   void testExtractionStorage(const Fixture& fixture, Pump& pump) {
@@ -1864,9 +1867,15 @@ namespace {
     return value.get();
   }
   void testRarProviders(const Fixture& fixture, Pump& pump) {
-    TEST_CHECK(std::ranges::none_of(luciole::archiveFormats(), [](const auto& format) {
-      return format.suffix == ".rar";
-    }));
+    // The rar CLI adds RAR as a writable format when it is installed.
+    const gchar* rarCli = g_find_program_in_path("rar");
+    const bool hasRarCli = rarCli != nullptr;
+    g_free(const_cast<gchar*>(rarCli));
+    TEST_CHECK(
+        std::ranges::any_of(luciole::archiveFormats(), [](const auto& format) {
+          return format.format == luciole::ArchiveFormat::Rar && format.suffix == ".rar";
+        }) == hasRarCli
+    );
     for (const auto& reference : rar_fixtures::archives) {
       const auto source = fixture.root / (std::string(reference.name) + ".rar");
       const auto output = fixture.root / ("rar-extracted-" + std::string(reference.name));

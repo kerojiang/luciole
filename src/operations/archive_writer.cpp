@@ -557,7 +557,8 @@ luciole::archive_work::Prepared luciole::archive_work::compress(
                        : level == ArchiveCompressionLevel::Maximum ? "-m5"
                                                                    : "-m3";
     // Messages stay enabled (no -idq) so rar emits its percentage redraws and per-entry markers.
-    std::vector<std::string> args{"rar", "a", "-y", method};
+    // -ol stores symbolic links as links instead of following them, matching the native writers.
+    std::vector<std::string> args{"rar", "a", "-y", "-ol", method};
     if (!passwords.values.empty()) {
       args.push_back("-hp" + passwords.values.back());
     }

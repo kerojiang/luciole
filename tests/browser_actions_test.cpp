@@ -1041,7 +1041,10 @@ namespace {
     TEST_CHECK(luciole::archiveFolderName(luciole::Location::fromPath("/tmp/supported.RAR")) == "supported");
     for (const auto* const mime : {"application/vnd.rar", "application/x-rar", "application/x-rar-compressed"}) {
       TEST_CHECK(luciole::isSupportedArchive(luciole::Location::fromPath("/tmp/opaque-rar"), mime));
-      for (const auto* const name : {"set.part1.rar", "set.part002.RAR", "set.rar.001", "set.r00", "set.s01"}) {
+      for (const auto* const name : {"set.part1.rar", "set.part002.RAR"}) {
+        TEST_CHECK(luciole::isSupportedArchive(luciole::Location::fromPath(std::string("/tmp/") + name), mime));
+      }
+      for (const auto* const name : {"set.rar.001", "set.r00", "set.s01"}) {
         TEST_CHECK(!luciole::isSupportedArchive(luciole::Location::fromPath(std::string("/tmp/") + name), mime));
       }
     }
