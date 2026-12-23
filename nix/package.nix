@@ -37,6 +37,7 @@
   stb,
   ffmpeg,
   ffmpegthumbnailer,
+  libpulseaudio,
   bat,
   bubblewrap,
   poppler-utils,
@@ -170,6 +171,8 @@ stdenv.mkDerivation (finalAttrs: {
     stb'
     nlohmann_json
     tomlplusplus
+    ffmpeg
+    libpulseaudio
   ];
 
   # GNU LTO archives need the compiler's plugin-aware tools.

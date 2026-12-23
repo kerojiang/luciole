@@ -69,7 +69,7 @@ void PreviewController::sync() {
   int mediaSide = 0;
   const auto kind = entry ? luciole::previewKind(*entry) : luciole::PreviewKind::None;
   if (kind == luciole::PreviewKind::Audio || kind == luciole::PreviewKind::Video) {
-    // Videos render by mpv's software renderer into the preview stage: bound frames by its physical size.
+    // Videos decode into RGBA frames rendered into the preview stage: bound frames by its physical size.
     const auto stage = luciole::previewStage(size.first, size.second, quick, quickPreviewExpanded());
     const float physical = std::max(stage.width, stage.height) * std::max(0.01F, renderer.renderScale());
     mediaSide = static_cast<int>(std::clamp(std::ceil(physical), 240.0F, 1280.0F));

@@ -5,24 +5,42 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <condition_variable>
-#include <cstdlib>
+#include <cstdint>
 #include <cstring>
-#include <format>
+#include <deque>
 #include <glib.h>
-#include <mpv/client.h>
-#include <mpv/render.h>
 #include <mutex>
+#include <string>
 #include <thread>
 #include <utility>
+#include <vector>
+
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/channel_layout.h>
+#include <libavutil/mathematics.h>
+#include <libavutil/samplefmt.h>
+#include <libswresample/swresample.h>
+#include <libswscale/swscale.h>
+}
+
+#include <pulse/error.h>
+#include <pulse/simple.h>
 
 namespace {
   constexpr Logger kLog("media");
   constexpr int kTickMs = 100;
   constexpr int kMinSide = 160;
   constexpr int kMaxSide = 1920;
-  constexpr double kLoadGraceSeconds = 0.35;
+  constexpr int kAudioRate = 48000;
+  constexpr int kAudioChannels = 2;
+  constexpr std::size_t kMaxQueuedVideoFrames = 24;
+  constexpr double kFrameLeadSeconds = 0.005;
+  constexpr double kSeekEpsilon = 0.0005;
 
   // Video frame target size: fit the display size inside `side`, never upscaling past the source.
   std::pair<int, int> fitTarget(int width, int height, int side) {
@@ -49,23 +67,38 @@ namespace {
         && std::abs(a.duration - b.duration) < 0.001
         && std::abs(a.position - b.position) < 0.018;
   }
+
+  double streamStartSeconds(const AVStream* stream) {
+    if (stream == nullptr || stream->start_time == AV_NOPTS_VALUE) {
+      return 0.0;
+    }
+    return static_cast<double>(stream->start_time) * av_q2d(stream->time_base);
+  }
+
+  // Frame timestamp in seconds relative to the start of the stream, or a negative value when unknown.
+  double frameSeconds(const AVFrame* frame, const AVStream* stream, double startOffset) {
+    const std::int64_t raw = frame->best_effort_timestamp != AV_NOPTS_VALUE ? frame->best_effort_timestamp : frame->pts;
+    if (raw == AV_NOPTS_VALUE || stream == nullptr) {
+      return -1.0;
+    }
+    const double seconds = static_cast<double>(raw) * av_q2d(stream->time_base) - startOffset;
+    return std::max(0.0, seconds);
+  }
 } // namespace
 
 struct luciole::MediaPlayer::Impl : std::enable_shared_from_this<MediaPlayer::Impl> {
-  mpv_handle* mpv = nullptr;
-  mpv_render_context* render = nullptr;
-  std::thread renderThread;
+  struct QueuedFrame {
+    AVFrame* frame = nullptr;
+    double pts = 0.0;
+  };
 
+  std::thread worker;
   std::mutex wakeMutex;
   std::condition_variable wakeCv;
-  bool wake = false;
   std::atomic<bool> stop{false};
   std::atomic<bool> closed{false};
-
+  std::atomic<bool> paused{true};
   std::atomic<int> side{720};
-  std::atomic<int> targetW{320};
-  std::atomic<int> targetH{180};
-  std::atomic<bool> targetDirty{false};
 
   std::atomic<std::uint64_t> serialCounter{0};
   std::atomic<bool> framePostPending{false};
@@ -74,47 +107,738 @@ struct luciole::MediaPlayer::Impl : std::enable_shared_from_this<MediaPlayer::Im
 
   mutable std::mutex stateMutex;
   MediaState state;
-
-  // Main-thread playback bookkeeping.
-  bool videoWanted = false;
   bool loadedFlag = false;
-  bool dimsKnown = false;
+  bool playingFlag = false;
+  bool endedFlag = false;
+  double sharedPosition = 0.0;
+  double sharedDuration = 0.0;
+  int sharedWidth = 0;
+  int sharedHeight = 0;
+  std::string errorText;
+
+  bool videoWanted = false;
+
+  std::mutex seekMutex;
+  bool seekPending = false;
+  double seekTarget = 0.0;
+
+  // Decoder resources, owned by the worker thread for the lifetime of one open().
+  AVFormatContext* format = nullptr;
+  AVCodecContext* videoCodec = nullptr;
+  AVCodecContext* audioCodec = nullptr;
+  int videoIndex = -1;
+  int audioIndex = -1;
+  AVPacket* packet = nullptr;
+  AVFrame* decoded = nullptr;
+  AVFrame* lastShownFrame = nullptr;
+  SwsContext* sws = nullptr;
+  SwrContext* swr = nullptr;
+  pa_simple* pulse = nullptr;
+  bool audioUsable = false;
+  double videoStart = 0.0;
+  double audioStart = 0.0;
+  double duration = 0.0;
   int sourceW = 0;
   int sourceH = 0;
-  std::string errorText;
-  gint64 startUs = 0;
-  guint tickId = 0;
-  bool inTick = false;
+  std::deque<QueuedFrame> videoQueue;
+  struct PlaybackState {
+    const AVStream* videoStream = nullptr;
+    const AVStream* audioStream = nullptr;
+    bool hasVideo = false;
+    bool hasAudio = false;
+    bool eofDecoded = false;
+    bool audioDrained = false;
+    bool endedState = false;
+    bool previewPending = false;
+    bool hasShownFrame = false;
+    bool audioDiscardSet = false;
+    double audioDiscardUntil = 0.0;
+    double videoDiscardUntil = 0.0;
+    double seekOrigin = 0.0;
+    double audioEnd = 0.0;
+    double nextAudioPts = 0.0;
+    double wallBasePos = 0.0;
+    gint64 wallBaseUs = 0;
+    double frozenPos = 0.0;
+    double lastVideoPts = 0.0;
+    bool wasPaused = false;
+    int appliedSide = 0;
+  };
+  PlaybackState playback;
+  bool playbackFailed = false;
 
-  // Main-thread callbacks.
   std::function<void()> changedCallback;
   std::function<void()> frameCallback;
 
-  // Render-thread scratch surface (aligned for mpv's SIMD paths).
-  std::uint8_t* scratch = nullptr;
-  std::size_t scratchSize = 0;
+  guint tickId = 0;
+  bool inTick = false;
 
   ~Impl() { close(); }
 
-  void setOption(const char* name, const std::string& value) {
-    if (mpv == nullptr) {
-      return;
-    }
-    const int result = mpv_set_option_string(mpv, name, value.c_str());
-    if (result < 0) {
-      kLog.warn("mpv option {} rejected: {}", name, mpv_error_string(result));
-    }
-  }
-
-  void wakeRenderThread() {
+  void wake() {
     {
       std::scoped_lock lock(wakeMutex);
-      wake = true;
     }
-    wakeCv.notify_one();
+    wakeCv.notify_all();
   }
 
-  static void onRenderUpdate(void* data) { static_cast<Impl*>(data)->wakeRenderThread(); }
+  void waitBriefly(int milliseconds) {
+    std::unique_lock lock(wakeMutex);
+    wakeCv.wait_for(lock, std::chrono::milliseconds(milliseconds));
+  }
+
+  void requestSeek(double seconds) {
+    {
+      std::scoped_lock lock(seekMutex);
+      seekTarget = seconds;
+      seekPending = true;
+    }
+    wake();
+  }
+
+  bool takeSeek(double& target) {
+    std::scoped_lock lock(seekMutex);
+    if (!seekPending) {
+      return false;
+    }
+    seekPending = false;
+    target = seekTarget;
+    return true;
+  }
+
+  void setErrorText(std::string message) {
+    std::scoped_lock lock(stateMutex);
+    errorText = std::move(message);
+    loadedFlag = false;
+    playingFlag = false;
+    endedFlag = false;
+  }
+
+  void updatePlaybackState(double position, bool playing, bool ended) {
+    std::scoped_lock lock(stateMutex);
+    sharedPosition = position;
+    playingFlag = playing;
+    endedFlag = ended;
+  }
+
+  void clearVideoQueue() {
+    for (auto& item : videoQueue) {
+      if (item.frame != nullptr) {
+        av_frame_free(&item.frame);
+      }
+    }
+    videoQueue.clear();
+  }
+
+  void releaseMedia() {
+    clearVideoQueue();
+    if (lastShownFrame != nullptr) {
+      av_frame_free(&lastShownFrame);
+    }
+    if (decoded != nullptr) {
+      av_frame_free(&decoded);
+    }
+    if (packet != nullptr) {
+      av_packet_free(&packet);
+    }
+    if (swr != nullptr) {
+      swr_free(&swr);
+    }
+    if (sws != nullptr) {
+      sws_freeContext(sws);
+      sws = nullptr;
+    }
+    if (videoCodec != nullptr) {
+      avcodec_free_context(&videoCodec);
+    }
+    if (audioCodec != nullptr) {
+      avcodec_free_context(&audioCodec);
+    }
+    if (format != nullptr) {
+      avformat_close_input(&format);
+    }
+    if (pulse != nullptr) {
+      pa_simple_free(pulse);
+      pulse = nullptr;
+    }
+    audioUsable = false;
+    videoIndex = -1;
+    audioIndex = -1;
+    sourceW = 0;
+    sourceH = 0;
+    duration = 0.0;
+  }
+
+  bool initSwr() {
+    if (audioCodec == nullptr) {
+      return false;
+    }
+    if (swr != nullptr) {
+      swr_free(&swr);
+    }
+    AVChannelLayout outLayout = AV_CHANNEL_LAYOUT_STEREO;
+    const int allocated = swr_alloc_set_opts2(
+        &swr, &outLayout, AV_SAMPLE_FMT_S16, kAudioRate, &audioCodec->ch_layout, audioCodec->sample_fmt,
+        audioCodec->sample_rate, 0, nullptr
+    );
+    if (allocated < 0 || swr == nullptr) {
+      return false;
+    }
+    if (swr_init(swr) < 0) {
+      swr_free(&swr);
+      return false;
+    }
+    return true;
+  }
+
+  bool openCodec(int index, AVCodecContext*& codec) {
+    const auto& parameters = format->streams[index]->codecpar;
+    const AVCodec* decoder = avcodec_find_decoder(parameters->codec_id);
+    if (decoder == nullptr) {
+      return false;
+    }
+    codec = avcodec_alloc_context3(decoder);
+    if (codec == nullptr) {
+      return false;
+    }
+    if (avcodec_parameters_to_context(codec, parameters) < 0 || avcodec_open2(codec, decoder, nullptr) < 0) {
+      avcodec_free_context(&codec);
+      return false;
+    }
+    return true;
+  }
+
+  bool openMedia(const std::string& path, bool videoMode) {
+    videoWanted = videoMode;
+    if (avformat_open_input(&format, path.c_str(), nullptr, nullptr) < 0) {
+      setErrorText(i18n::tr("preview.status.media-failed"));
+      return false;
+    }
+    if (avformat_find_stream_info(format, nullptr) < 0) {
+      setErrorText(i18n::tr("preview.status.media-failed"));
+      return false;
+    }
+    if (format->duration != AV_NOPTS_VALUE && format->duration > 0) {
+      duration = static_cast<double>(format->duration) / AV_TIME_BASE;
+    }
+    if (videoMode) {
+      videoIndex = av_find_best_stream(format, AVMEDIA_TYPE_VIDEO, -1, -1, nullptr, 0);
+    }
+    audioIndex = av_find_best_stream(format, AVMEDIA_TYPE_AUDIO, -1, -1, nullptr, 0);
+    if (videoIndex >= 0) {
+      if (!openCodec(videoIndex, videoCodec)) {
+        videoIndex = -1;
+      } else {
+        videoStart = streamStartSeconds(format->streams[videoIndex]);
+        sourceW = videoCodec->width;
+        sourceH = videoCodec->height;
+      }
+    }
+    if (audioIndex >= 0) {
+      if (!openCodec(audioIndex, audioCodec)) {
+        audioIndex = -1;
+      } else {
+        audioStart = streamStartSeconds(format->streams[audioIndex]);
+      }
+    }
+    if (videoIndex < 0 && audioIndex < 0) {
+      setErrorText(i18n::tr("preview.status.media-failed"));
+      return false;
+    }
+    if (audioIndex >= 0) {
+      pa_sample_spec spec{};
+      spec.format = PA_SAMPLE_S16LE;
+      spec.rate = kAudioRate;
+      spec.channels = kAudioChannels;
+      pa_buffer_attr attributes{};
+      attributes.maxlength = static_cast<std::uint32_t>(-1);
+      attributes.tlength = static_cast<std::uint32_t>(pa_usec_to_bytes(60000, &spec));
+      attributes.prebuf = static_cast<std::uint32_t>(-1);
+      attributes.minreq = static_cast<std::uint32_t>(-1);
+      int error = 0;
+      pulse =
+          pa_simple_new(nullptr, "Luciole", PA_STREAM_PLAYBACK, nullptr, "media", &spec, nullptr, &attributes, &error);
+      if (pulse == nullptr) {
+        kLog.warn("PulseAudio output unavailable: {}", pa_strerror(error));
+        if (videoIndex < 0) {
+          setErrorText(i18n::tr("preview.status.media-failed"));
+          return false;
+        }
+        // Video can still play silently: drop the audio decoder and skip audio packets.
+        if (audioCodec != nullptr) {
+          avcodec_free_context(&audioCodec);
+        }
+        audioIndex = -1;
+      } else {
+        audioUsable = true;
+        if (!initSwr()) {
+          pa_simple_free(pulse);
+          pulse = nullptr;
+          audioUsable = false;
+          if (videoIndex < 0) {
+            setErrorText(i18n::tr("preview.status.media-failed"));
+            return false;
+          }
+          if (audioCodec != nullptr) {
+            avcodec_free_context(&audioCodec);
+          }
+          audioIndex = -1;
+        }
+      }
+    }
+    packet = av_packet_alloc();
+    decoded = av_frame_alloc();
+    if (packet == nullptr || decoded == nullptr) {
+      setErrorText(i18n::tr("preview.status.media-failed"));
+      return false;
+    }
+    {
+      std::scoped_lock lock(stateMutex);
+      errorText.clear();
+      loadedFlag = true;
+      playingFlag = !paused.load();
+      endedFlag = false;
+      sharedPosition = 0.0;
+      sharedDuration = duration;
+      sharedWidth = sourceW;
+      sharedHeight = sourceH;
+    }
+    return true;
+  }
+
+  void targetDimensions(int& width, int& height) const {
+    const int srcW = sourceW > 0 ? sourceW : (lastShownFrame != nullptr ? lastShownFrame->width : 0);
+    const int srcH = sourceH > 0 ? sourceH : (lastShownFrame != nullptr ? lastShownFrame->height : 0);
+    const auto [outW, outH] = fitTarget(srcW, srcH, side.load());
+    width = outW;
+    height = outH;
+  }
+
+  void publishCurrentFrame() {
+    if (lastShownFrame == nullptr || closed.load()) {
+      return;
+    }
+    int outWidth = 0;
+    int outHeight = 0;
+    targetDimensions(outWidth, outHeight);
+    if (outWidth < 2 || outHeight < 2 || lastShownFrame->width <= 0 || lastShownFrame->height <= 0) {
+      return;
+    }
+    sws = sws_getCachedContext(
+        sws, lastShownFrame->width, lastShownFrame->height, static_cast<AVPixelFormat>(lastShownFrame->format),
+        outWidth, outHeight, AV_PIX_FMT_RGBA, SWS_BILINEAR, nullptr, nullptr, nullptr
+    );
+    if (sws == nullptr) {
+      return;
+    }
+    std::vector<std::uint8_t> rgba(static_cast<std::size_t>(outWidth) * static_cast<std::size_t>(outHeight) * 4U);
+    std::uint8_t* destination[4] = {rgba.data(), nullptr, nullptr, nullptr};
+    int destinationLines[4] = {outWidth * 4, 0, 0, 0};
+    sws_scale(
+        sws, lastShownFrame->data, lastShownFrame->linesize, 0, lastShownFrame->height, destination, destinationLines
+    );
+    auto frame = std::make_shared<MediaFrame>();
+    frame->width = outWidth;
+    frame->height = outHeight;
+    frame->rgba = std::move(rgba);
+    frame->serial = ++serialCounter;
+    {
+      std::scoped_lock lock(frameMutex);
+      latestFrame = frame;
+    }
+    postFrame();
+  }
+
+  void displayFrame(AVFrame* frame) {
+    if (lastShownFrame != nullptr) {
+      av_frame_free(&lastShownFrame);
+    }
+    lastShownFrame = frame;
+    publishCurrentFrame();
+  }
+
+  void failPlayback() {
+    setErrorText(i18n::tr("preview.status.media-failed"));
+    playbackFailed = true;
+  }
+
+  double clockPosition() {
+    if (playback.hasAudio && audioUsable && pulse != nullptr) {
+      int error = 0;
+      const pa_usec_t latency = pa_simple_get_latency(pulse, &error);
+      const double latencySeconds = error < 0 ? 0.0 : static_cast<double>(latency) / 1e6;
+      const double position = playback.audioEnd - latencySeconds;
+      const double upper = std::max(playback.audioEnd, playback.seekOrigin);
+      return std::clamp(position, playback.seekOrigin, upper);
+    }
+    double position = playback.wallBasePos + static_cast<double>(g_get_monotonic_time() - playback.wallBaseUs) / 1e6;
+    if (duration > 0.0) {
+      position = std::min(position, duration);
+    }
+    return std::max(0.0, position);
+  }
+
+  bool processAudioFrame(AVFrame* frame, bool allowWrite) {
+    if (audioCodec == nullptr || swr == nullptr) {
+      return true;
+    }
+    double start = frameSeconds(frame, playback.audioStream, audioStart);
+    if (start < 0.0) {
+      start = playback.nextAudioPts;
+    }
+    const int64_t delay = swr_get_delay(swr, audioCodec->sample_rate);
+    const int capacity =
+        static_cast<int>(av_rescale_rnd(delay + frame->nb_samples, kAudioRate, audioCodec->sample_rate, AV_ROUND_UP));
+    if (capacity <= 0) {
+      return true;
+    }
+    std::vector<std::int16_t> pcm(static_cast<std::size_t>(capacity) * kAudioChannels);
+    std::uint8_t* output[1] = {reinterpret_cast<std::uint8_t*>(pcm.data())};
+    const int converted =
+        swr_convert(swr, output, capacity, const_cast<const std::uint8_t**>(frame->extended_data), frame->nb_samples);
+    if (converted <= 0) {
+      return true;
+    }
+    const double frameSecondsValue = static_cast<double>(converted) / kAudioRate;
+    int skip = 0;
+    if (playback.audioDiscardSet && start < playback.audioDiscardUntil) {
+      skip = static_cast<int>(std::lround((playback.audioDiscardUntil - start) * kAudioRate));
+      skip = std::clamp(skip, 0, converted);
+      if (skip < converted) {
+        playback.audioDiscardSet = false;
+      }
+    } else if (playback.audioDiscardSet) {
+      playback.audioDiscardSet = false;
+    }
+    if (skip < converted && allowWrite && audioUsable && pulse != nullptr) {
+      const std::int16_t* samples = pcm.data() + static_cast<std::size_t>(skip) * kAudioChannels;
+      const std::size_t bytes = static_cast<std::size_t>(converted - skip) * kAudioChannels * sizeof(std::int16_t);
+      int error = 0;
+      if (pa_simple_write(pulse, samples, bytes, &error) < 0) {
+        kLog.warn("PulseAudio write failed: {}", pa_strerror(error));
+        pa_simple_free(pulse);
+        pulse = nullptr;
+        audioUsable = false;
+        playback.wallBasePos = playback.audioEnd;
+        playback.wallBaseUs = g_get_monotonic_time();
+        if (!playback.hasVideo) {
+          failPlayback();
+          return false;
+        }
+        return true;
+      }
+      playback.audioEnd = start + frameSecondsValue;
+    }
+    playback.nextAudioPts = start + frameSecondsValue;
+    return true;
+  }
+
+  void drainVideo() {
+    while (videoCodec != nullptr && decoded != nullptr) {
+      const int received = avcodec_receive_frame(videoCodec, decoded);
+      if (received < 0) {
+        break;
+      }
+      double pts = frameSeconds(decoded, playback.videoStream, videoStart);
+      if (pts < 0.0) {
+        pts = playback.lastVideoPts + 0.04;
+      }
+      playback.lastVideoPts = pts;
+      AVFrame* held = av_frame_alloc();
+      if (held != nullptr) {
+        av_frame_move_ref(held, decoded);
+        videoQueue.push_back({.frame = held, .pts = pts});
+        while (videoQueue.size() > kMaxQueuedVideoFrames) {
+          auto& front = videoQueue.front();
+          if (front.frame != nullptr) {
+            av_frame_free(&front.frame);
+          }
+          videoQueue.pop_front();
+        }
+      }
+      av_frame_unref(decoded);
+    }
+  }
+
+  bool drainAudio() {
+    while (audioCodec != nullptr && decoded != nullptr) {
+      const int received = avcodec_receive_frame(audioCodec, decoded);
+      if (received < 0) {
+        break;
+      }
+      const bool allowWrite = !paused.load();
+      if (!processAudioFrame(decoded, allowWrite)) {
+        av_frame_unref(decoded);
+        return false;
+      }
+      av_frame_unref(decoded);
+    }
+    return true;
+  }
+
+  bool decodeNextPacket() {
+    const int read = av_read_frame(format, packet);
+    if (read < 0) {
+      if (read == AVERROR_EOF) {
+        if (playback.hasVideo) {
+          avcodec_send_packet(videoCodec, nullptr);
+          drainVideo();
+        }
+        if (playback.hasAudio) {
+          avcodec_send_packet(audioCodec, nullptr);
+          if (!drainAudio()) {
+            return false;
+          }
+        }
+        playback.eofDecoded = true;
+        return true;
+      }
+      failPlayback();
+      return false;
+    }
+    bool ok = true;
+    if (playback.hasVideo && packet->stream_index == videoIndex) {
+      if (avcodec_send_packet(videoCodec, packet) >= 0) {
+        drainVideo();
+      }
+    } else if (
+        playback.hasAudio && packet->stream_index == audioIndex && avcodec_send_packet(audioCodec, packet) >= 0
+    ) {
+      ok = drainAudio();
+    }
+    av_packet_unref(packet);
+    return ok;
+  }
+
+  void doSeek(double requested) {
+    const double target = std::clamp(requested, 0.0, duration > 0.0 ? duration : requested);
+    auto timestamp = static_cast<std::int64_t>(target * AV_TIME_BASE);
+    if (format->start_time != AV_NOPTS_VALUE) {
+      timestamp += format->start_time;
+    }
+    if (av_seek_frame(format, -1, timestamp, AVSEEK_FLAG_BACKWARD) < 0) {
+      (void)av_seek_frame(format, -1, timestamp, 0);
+    }
+    if (videoCodec != nullptr) {
+      avcodec_flush_buffers(videoCodec);
+    }
+    if (audioCodec != nullptr) {
+      avcodec_flush_buffers(audioCodec);
+    }
+    if (swr != nullptr) {
+      swr_close(swr);
+      if (swr_init(swr) < 0) {
+        swr_free(&swr);
+        audioUsable = false;
+      }
+    }
+    if (pulse != nullptr) {
+      int error = 0;
+      pa_simple_flush(pulse, &error);
+    }
+    clearVideoQueue();
+    playback.seekOrigin = target;
+    playback.audioEnd = target;
+    playback.nextAudioPts = target;
+    playback.audioDiscardSet = true;
+    playback.audioDiscardUntil = target;
+    playback.videoDiscardUntil = target;
+    playback.wallBasePos = target;
+    playback.wallBaseUs = g_get_monotonic_time();
+    playback.frozenPos = target;
+    playback.lastVideoPts = target;
+    playback.eofDecoded = false;
+    playback.audioDrained = false;
+    playback.endedState = false;
+    updatePlaybackState(target, !paused.load(), false);
+  }
+
+  void applySideChange() {
+    const int currentSide = side.load();
+    if (currentSide != playback.appliedSide) {
+      playback.appliedSide = currentSide;
+      if (playback.hasVideo && lastShownFrame != nullptr) {
+        publishCurrentFrame();
+      }
+    }
+  }
+
+  void displayDueFrames(double position) {
+    if (!playback.hasVideo) {
+      return;
+    }
+    AVFrame* chosen = nullptr;
+    while (!videoQueue.empty() && videoQueue.front().pts <= position + kFrameLeadSeconds) {
+      auto item = videoQueue.front();
+      videoQueue.pop_front();
+      if (item.pts < playback.videoDiscardUntil - kSeekEpsilon) {
+        if (item.frame != nullptr) {
+          av_frame_free(&item.frame);
+        }
+        continue;
+      }
+      if (chosen != nullptr) {
+        av_frame_free(&chosen);
+      }
+      chosen = item.frame;
+    }
+    if (chosen != nullptr) {
+      playback.videoDiscardUntil = 0.0;
+      playback.hasShownFrame = true;
+      displayFrame(chosen);
+    }
+  }
+
+  bool previewFrameWhilePaused() {
+    if (!playback.hasVideo) {
+      return true;
+    }
+    AVFrame* candidate = nullptr;
+    while (!stop.load()) {
+      while (!videoQueue.empty()) {
+        auto item = videoQueue.front();
+        if (item.pts >= playback.videoDiscardUntil - kSeekEpsilon) {
+          videoQueue.pop_front();
+          if (candidate != nullptr) {
+            av_frame_free(&candidate);
+          }
+          playback.videoDiscardUntil = 0.0;
+          playback.hasShownFrame = true;
+          displayFrame(item.frame);
+          return true;
+        }
+        videoQueue.pop_front();
+        if (candidate != nullptr) {
+          av_frame_free(&candidate);
+        }
+        candidate = item.frame;
+      }
+      if (playback.eofDecoded) {
+        break;
+      }
+      if (!decodeNextPacket()) {
+        if (candidate != nullptr) {
+          av_frame_free(&candidate);
+        }
+        return false;
+      }
+    }
+    if (candidate != nullptr) {
+      playback.videoDiscardUntil = 0.0;
+      playback.hasShownFrame = true;
+      displayFrame(candidate);
+    }
+    return true;
+  }
+
+  void pausedStep() {
+    if (!playback.wasPaused) {
+      playback.frozenPos = clockPosition();
+      updatePlaybackState(playback.frozenPos, false, playback.endedState);
+      playback.wasPaused = true;
+      if (playback.hasVideo && !playback.hasShownFrame) {
+        playback.previewPending = true;
+      }
+    }
+    double target = 0.0;
+    if (takeSeek(target)) {
+      doSeek(target);
+      playback.frozenPos = target;
+      playback.previewPending = playback.hasVideo;
+      updatePlaybackState(target, false, false);
+    }
+    if (playback.previewPending) {
+      if (!previewFrameWhilePaused()) {
+        failPlayback();
+        return;
+      }
+      playback.previewPending = false;
+    }
+    const double pausedPosition =
+        playback.hasAudio && audioUsable && pulse != nullptr ? clockPosition() : playback.frozenPos;
+    updatePlaybackState(pausedPosition, false, playback.endedState);
+    applySideChange();
+    waitBriefly(20);
+  }
+
+  void playingStep() {
+    if (playback.wasPaused) {
+      double resumePosition = playback.frozenPos;
+      if (playback.hasAudio && audioUsable && pulse != nullptr) {
+        resumePosition = playback.audioEnd;
+      }
+      playback.wallBasePos = resumePosition;
+      playback.wallBaseUs = g_get_monotonic_time();
+      playback.wasPaused = false;
+      playback.previewPending = false;
+    }
+    double target = 0.0;
+    if (takeSeek(target)) {
+      doSeek(target);
+      playback.wallBasePos = target;
+      playback.wallBaseUs = g_get_monotonic_time();
+    } else if (playback.endedState) {
+      // Play pressed after the end: restart from the beginning.
+      doSeek(0.0);
+      playback.wallBasePos = 0.0;
+      playback.wallBaseUs = g_get_monotonic_time();
+    }
+    if (playback.eofDecoded && videoQueue.empty()) {
+      if (playback.hasAudio && audioUsable && pulse != nullptr && !playback.audioDrained) {
+        int error = 0;
+        pa_simple_drain(pulse, &error);
+        playback.audioDrained = true;
+      }
+      playback.endedState = true;
+      paused.store(true);
+      playback.wasPaused = true;
+      const double endPosition = duration > 0.0 ? duration : clockPosition();
+      playback.frozenPos = endPosition;
+      updatePlaybackState(endPosition, false, true);
+      waitBriefly(20);
+      return;
+    }
+    const double position = clockPosition();
+    displayDueFrames(position);
+    applySideChange();
+    updatePlaybackState(position, true, false);
+    if (!playback.eofDecoded && videoQueue.size() < kMaxQueuedVideoFrames) {
+      if (!decodeNextPacket()) {
+        playbackFailed = true;
+      }
+    } else {
+      waitBriefly(5);
+    }
+  }
+
+  void workerLoop() {
+    while (!stop.load() && !playbackFailed) {
+      if (paused.load()) {
+        pausedStep();
+      } else {
+        playingStep();
+      }
+    }
+  }
+
+  void run(const std::string& path, bool videoMode) {
+    if (!openMedia(path, videoMode)) {
+      releaseMedia();
+      return;
+    }
+    playback = {};
+    playbackFailed = false;
+    playback.videoStream = videoIndex >= 0 ? format->streams[videoIndex] : nullptr;
+    playback.audioStream = audioIndex >= 0 ? format->streams[audioIndex] : nullptr;
+    playback.hasVideo = videoIndex >= 0 && videoCodec != nullptr;
+    playback.hasAudio = audioIndex >= 0 && audioCodec != nullptr;
+    playback.previewPending = playback.hasVideo && paused.load();
+    playback.wasPaused = paused.load();
+    playback.appliedSide = side.load();
+    playback.wallBaseUs = g_get_monotonic_time();
+    workerLoop();
+    releaseMedia();
+  }
 
   static void destroyHolder(gpointer data) { delete static_cast<std::shared_ptr<Impl>*>(data); }
 
@@ -165,190 +889,35 @@ struct luciole::MediaPlayer::Impl : std::enable_shared_from_this<MediaPlayer::Im
     }
   }
 
-  void renderOnce() {
-    if (render == nullptr) {
-      return;
-    }
-    const uint64_t flags = mpv_render_context_update(render);
-    const bool dirty = targetDirty.exchange(false);
-    if (!(flags & MPV_RENDER_UPDATE_FRAME) && !dirty) {
-      return;
-    }
-    const int width = targetW.load();
-    const int height = targetH.load();
-    if (width < 2 || height < 2) {
-      return;
-    }
-    const std::size_t stride = ((static_cast<std::size_t>(width) * 4U + 63U) / 64U) * 64U;
-    const std::size_t needed = stride * static_cast<std::size_t>(height);
-    if (needed > scratchSize) {
-      std::free(scratch);
-      scratch = nullptr;
-      scratchSize = 0;
-      if (posix_memalign(reinterpret_cast<void**>(&scratch), 64, needed) != 0) {
-        scratch = nullptr;
-        return;
-      }
-      scratchSize = needed;
-    }
-    int size[2] = {width, height};
-    std::size_t strideArg = stride;
-    char format[] = "rgb0";
-    void* pointer = scratch;
-    mpv_render_param params[] = {
-        {MPV_RENDER_PARAM_SW_SIZE, &size[0]},     {MPV_RENDER_PARAM_SW_FORMAT, &format[0]},
-        {MPV_RENDER_PARAM_SW_STRIDE, &strideArg}, {MPV_RENDER_PARAM_SW_POINTER, pointer},
-        {MPV_RENDER_PARAM_INVALID, nullptr},
-    };
-    const int result = mpv_render_context_render(render, params);
-    if (result < 0) {
-      return;
-    }
-    auto frame = std::make_shared<MediaFrame>();
-    frame->width = width;
-    frame->height = height;
-    frame->rgba.resize(static_cast<std::size_t>(width) * static_cast<std::size_t>(height) * 4U);
-    for (int y = 0; y < height; ++y) {
-      const std::uint8_t* source = scratch + stride * static_cast<std::size_t>(y);
-      std::uint8_t* target = frame->rgba.data() + static_cast<std::size_t>(width) * 4U * static_cast<std::size_t>(y);
-      for (int x = 0; x < width; ++x) {
-        target[x * 4 + 0] = source[x * 4 + 0];
-        target[x * 4 + 1] = source[x * 4 + 1];
-        target[x * 4 + 2] = source[x * 4 + 2];
-        target[x * 4 + 3] = 255;
-      }
-    }
-    frame->serial = ++serialCounter;
-    {
-      std::scoped_lock lock(frameMutex);
-      latestFrame = frame;
-    }
-    postFrame();
-  }
-
-  void renderLoop() {
-    std::unique_lock lock(wakeMutex);
-    while (true) {
-      wakeCv.wait(lock, [this] { return stop.load() || wake; });
-      if (stop.load()) {
-        break;
-      }
-      wake = false;
-      lock.unlock();
-      renderOnce();
-      lock.lock();
-    }
-  }
-
-  void drainEvents() {
-    if (mpv == nullptr) {
-      return;
-    }
-    while (true) {
-      mpv_event* event = mpv_wait_event(mpv, 0);
-      if (event == nullptr || event->event_id == MPV_EVENT_NONE) {
-        break;
-      }
-      if (event->event_id == MPV_EVENT_FILE_LOADED) {
-        loadedFlag = true;
-      } else if (event->event_id == MPV_EVENT_END_FILE) {
-        const auto* end = static_cast<mpv_event_end_file*>(event->data);
-        if (end->reason == MPV_END_FILE_REASON_ERROR) {
-          errorText = i18n::tr("preview.status.media-failed");
-        }
-      }
-    }
-  }
-
   void poll() {
     if (closed.load()) {
       return;
     }
-    drainEvents();
     MediaState next;
     next.active = true;
     next.video = videoWanted;
-    if (!errorText.empty()) {
-      next.error = errorText;
-      next.loaded = false;
-      next.playing = false;
-      next.frameReady = false;
-      {
-        std::scoped_lock lock(stateMutex);
-        next.frameReady = state.frameReady;
-      }
-      publishState(std::move(next), true);
-      return;
-    }
-    if (mpv == nullptr) {
-      next.error = errorText.empty() ? i18n::tr("preview.status.media-failed") : errorText;
-      publishState(std::move(next), true);
-      return;
-    }
-    double position = 0.0;
-    double duration = 0.0;
-    const bool havePosition = mpv_get_property(mpv, "time-pos", MPV_FORMAT_DOUBLE, &position) == 0;
-    const bool haveDuration = mpv_get_property(mpv, "duration", MPV_FORMAT_DOUBLE, &duration) == 0;
-    int pause = 1;
-    int eof = 0;
-    int idle = 0;
-    mpv_get_property(mpv, "pause", MPV_FORMAT_FLAG, &pause);
-    mpv_get_property(mpv, "eof-reached", MPV_FORMAT_FLAG, &eof);
-    mpv_get_property(mpv, "idle-active", MPV_FORMAT_FLAG, &idle);
-    if (!loadedFlag
-        && idle != 0
-        && startUs > 0
-        && static_cast<double>(g_get_monotonic_time() - startUs) / G_USEC_PER_SEC > kLoadGraceSeconds) {
-      errorText = i18n::tr("preview.status.media-failed");
-      next.error = errorText;
-      publishState(std::move(next), true);
-      return;
-    }
-    int width = 0;
-    int height = 0;
-    if (videoWanted) {
-      std::int64_t displayW = 0;
-      std::int64_t displayH = 0;
-      if (mpv_get_property(mpv, "dwidth", MPV_FORMAT_INT64, &displayW) == 0
-          && mpv_get_property(mpv, "dheight", MPV_FORMAT_INT64, &displayH) == 0
-          && displayW > 0
-          && displayH > 0) {
-        width = static_cast<int>(displayW);
-        height = static_cast<int>(displayH);
-      } else {
-        std::int64_t codedW = 0;
-        std::int64_t codedH = 0;
-        if (mpv_get_property(mpv, "width", MPV_FORMAT_INT64, &codedW) == 0
-            && mpv_get_property(mpv, "height", MPV_FORMAT_INT64, &codedH) == 0
-            && codedW > 0
-            && codedH > 0) {
-          width = static_cast<int>(codedW);
-          height = static_cast<int>(codedH);
-        }
-      }
-      if (width > 0 && height > 0 && (!dimsKnown || width != sourceW || height != sourceH)) {
-        sourceW = width;
-        sourceH = height;
-        dimsKnown = true;
-        const auto [outWidth, outHeight] = fitTarget(width, height, side.load());
-        if (outWidth != targetW.load() || outHeight != targetH.load()) {
-          targetW.store(outWidth);
-          targetH.store(outHeight);
-          targetDirty.store(true);
-          wakeRenderThread();
-        }
-      }
-    }
-    next.loaded = loadedFlag;
-    next.ended = loadedFlag && eof != 0;
-    next.playing = loadedFlag && pause == 0 && eof == 0 && idle == 0;
-    next.position = havePosition && position > 0.0 ? position : 0.0;
-    next.duration = haveDuration && duration > 0.0 ? duration : 0.0;
-    next.width = width;
-    next.height = height;
+    bool hasError = false;
     {
       std::scoped_lock lock(stateMutex);
       next.frameReady = state.frameReady;
+      if (!errorText.empty()) {
+        hasError = true;
+        next.error = errorText;
+        next.loaded = false;
+        next.playing = false;
+      } else {
+        next.loaded = loadedFlag;
+        next.playing = playingFlag;
+        next.ended = endedFlag;
+        next.position = sharedPosition;
+        next.duration = sharedDuration;
+        next.width = sharedWidth;
+        next.height = sharedHeight;
+      }
+    }
+    if (hasError) {
+      publishState(std::move(next), true);
+      return;
     }
     publishState(std::move(next), true);
   }
@@ -381,11 +950,21 @@ struct luciole::MediaPlayer::Impl : std::enable_shared_from_this<MediaPlayer::Im
   }
 
   void close() {
-    if (!mpv && !render && !renderThread.joinable() && tickId == 0) {
+    if (!worker.joinable() && tickId == 0) {
       closed.store(true);
+      framePostPending.store(false);
+      {
+        std::scoped_lock lock(frameMutex);
+        latestFrame.reset();
+      }
+      {
+        std::scoped_lock lock(stateMutex);
+        state = {};
+      }
       return;
     }
     closed.store(true);
+    framePostPending.store(false);
     if (tickId != 0) {
       const guint id = tickId;
       tickId = 0;
@@ -396,23 +975,10 @@ struct luciole::MediaPlayer::Impl : std::enable_shared_from_this<MediaPlayer::Im
     changedCallback = nullptr;
     frameCallback = nullptr;
     stop.store(true);
-    wakeCv.notify_all();
-    if (renderThread.joinable()) {
-      renderThread.join();
-    }
-    if (render != nullptr) {
-      mpv_render_context_set_update_callback(render, nullptr, nullptr);
-      mpv_render_context_free(render);
-      render = nullptr;
-    }
-    if (mpv != nullptr) {
-      mpv_terminate_destroy(mpv);
-      mpv = nullptr;
-    }
-    if (scratch != nullptr) {
-      std::free(scratch);
-      scratch = nullptr;
-      scratchSize = 0;
+    paused.store(true);
+    wake();
+    if (worker.joinable()) {
+      worker.join();
     }
     {
       std::scoped_lock lock(frameMutex);
@@ -441,110 +1007,40 @@ void luciole::MediaPlayer::setFrameCallback(std::function<void()> frame) { m_imp
 
 void luciole::MediaPlayer::open(const std::string& path, bool video, bool autoplay, int sideBound) {
   auto& self = *m_impl;
-  if (self.mpv != nullptr || self.render != nullptr) {
+  if (self.worker.joinable()) {
     self.close();
     self.closed.store(false);
   }
+  self.closed.store(false);
+  self.stop.store(false);
   self.videoWanted = video;
   self.side.store(std::clamp(sideBound > 0 ? sideBound : 720, kMinSide, kMaxSide));
-  self.loadedFlag = false;
-  self.dimsKnown = false;
-  self.sourceW = 0;
-  self.sourceH = 0;
-  self.errorText.clear();
-  self.startUs = g_get_monotonic_time();
+  self.paused.store(!autoplay);
+  self.framePostPending.store(false);
+  {
+    std::scoped_lock lock(self.seekMutex);
+    self.seekPending = false;
+  }
+  {
+    std::scoped_lock lock(self.frameMutex);
+    self.latestFrame.reset();
+  }
   {
     std::scoped_lock lock(self.stateMutex);
     self.state = {};
     self.state.active = true;
     self.state.video = video;
+    self.loadedFlag = false;
+    self.playingFlag = false;
+    self.endedFlag = false;
+    self.sharedPosition = 0.0;
+    self.sharedDuration = 0.0;
+    self.sharedWidth = 0;
+    self.sharedHeight = 0;
+    self.errorText.clear();
   }
-  self.mpv = mpv_create();
-  if (self.mpv == nullptr) {
-    self.errorText = i18n::tr("preview.status.media-failed");
-    MediaState failed;
-    failed.active = true;
-    failed.video = video;
-    failed.error = self.errorText;
-    {
-      std::scoped_lock lock(self.stateMutex);
-      self.state = std::move(failed);
-    }
-    if (self.changedCallback) {
-      self.changedCallback();
-    }
-    return;
-  }
-  self.setOption("config", "no");
-  self.setOption("vo", "libmpv");
-  self.setOption("hwdec", "no");
-  self.setOption("audio-display", "no");
-  if (!video) {
-    self.setOption("vid", "no");
-  }
-  self.setOption("osc", "no");
-  self.setOption("osd-level", "0");
-  self.setOption("terminal", "no");
-  self.setOption("input-default-bindings", "no");
-  self.setOption("input-vo-keyboard", "no");
-  self.setOption("idle", "yes");
-  self.setOption("keep-open", "yes");
-  self.setOption("hr-seek", "yes");
-  self.setOption("msg-level", "all=error");
-  self.setOption("audio-client-name", "Luciole");
-  self.setOption("pause", "yes");
-  if (mpv_initialize(self.mpv) < 0) {
-    self.errorText = i18n::tr("preview.status.media-failed");
-    mpv_terminate_destroy(self.mpv);
-    self.mpv = nullptr;
-    MediaState failed;
-    failed.active = true;
-    failed.video = video;
-    failed.error = self.errorText;
-    {
-      std::scoped_lock lock(self.stateMutex);
-      self.state = std::move(failed);
-    }
-    if (self.changedCallback) {
-      self.changedCallback();
-    }
-    return;
-  }
-  mpv_render_param params[] = {
-      {MPV_RENDER_PARAM_API_TYPE, const_cast<char*>(MPV_RENDER_API_TYPE_SW)},
-      {MPV_RENDER_PARAM_INVALID, nullptr},
-  };
-  if (mpv_render_context_create(&self.render, self.mpv, params) < 0) {
-    self.errorText = i18n::tr("preview.status.media-failed");
-    mpv_terminate_destroy(self.mpv);
-    self.mpv = nullptr;
-    self.render = nullptr;
-    MediaState failed;
-    failed.active = true;
-    failed.video = video;
-    failed.error = self.errorText;
-    {
-      std::scoped_lock lock(self.stateMutex);
-      self.state = std::move(failed);
-    }
-    if (self.changedCallback) {
-      self.changedCallback();
-    }
-    return;
-  }
-  mpv_render_context_set_update_callback(self.render, &Impl::onRenderUpdate, &self);
-  self.stop.store(false);
-  self.renderThread = std::thread([impl = m_impl] { impl->renderLoop(); });
+  self.worker = std::thread([impl = m_impl, path, video] { impl->run(path, video); });
   self.startTimer();
-  if (autoplay) {
-    mpv_set_property_string(self.mpv, "pause", "no");
-  }
-  const char* command[] = {"loadfile", path.c_str(), "replace", nullptr};
-  const int loaded = mpv_command(self.mpv, command);
-  if (loaded < 0) {
-    self.errorText = i18n::tr("preview.status.media-failed");
-  }
-  self.poll();
 }
 
 void luciole::MediaPlayer::close() {
@@ -555,81 +1051,50 @@ void luciole::MediaPlayer::close() {
 
 void luciole::MediaPlayer::setPaused(bool paused) {
   auto& self = *m_impl;
-  if (self.mpv == nullptr || self.closed.load()) {
+  if (!self.worker.joinable() || self.closed.load()) {
     return;
   }
   if (!paused) {
     bool ended = false;
     {
       std::scoped_lock lock(self.stateMutex);
-      ended = self.state.ended;
+      ended = self.endedFlag;
     }
     if (ended) {
-      const char* command[] = {"seek", "0", "absolute", nullptr};
-      mpv_command(self.mpv, command);
+      self.requestSeek(0.0);
     }
-    mpv_set_property_string(self.mpv, "pause", "no");
-  } else {
-    mpv_set_property_string(self.mpv, "pause", "yes");
   }
-  self.poll();
+  self.paused.store(paused);
+  self.wake();
 }
 
 void luciole::MediaPlayer::togglePause() {
-  auto& self = *m_impl;
-  if (self.mpv == nullptr || self.closed.load()) {
-    return;
-  }
-  int paused = 1;
-  mpv_get_property(self.mpv, "pause", MPV_FORMAT_FLAG, &paused);
-  bool ended = false;
+  bool playing = false;
   {
-    std::scoped_lock lock(self.stateMutex);
-    ended = self.state.ended;
+    std::scoped_lock lock(m_impl->stateMutex);
+    playing = m_impl->playingFlag;
   }
-  if (ended) {
-    const char* command[] = {"seek", "0", "absolute", nullptr};
-    mpv_command(self.mpv, command);
-    mpv_set_property_string(self.mpv, "pause", "no");
-  } else {
-    mpv_set_property_string(self.mpv, "pause", paused != 0 ? "no" : "yes");
-  }
-  self.poll();
+  setPaused(playing);
 }
 
 void luciole::MediaPlayer::seek(double seconds) {
   auto& self = *m_impl;
-  if (self.mpv == nullptr || self.closed.load()) {
+  if (!self.worker.joinable() || self.closed.load()) {
     return;
   }
-  double duration = 0.0;
+  double durationValue = 0.0;
   {
     std::scoped_lock lock(self.stateMutex);
-    duration = self.state.duration;
+    durationValue = self.sharedDuration;
   }
-  const double target = std::clamp(seconds, 0.0, duration > 0.0 ? duration : seconds);
-  static const std::string absolute = "absolute";
-  const std::string value = std::format("{:.3f}", target);
-  const char* command[] = {"seek", value.c_str(), absolute.c_str(), nullptr};
-  mpv_command(self.mpv, command);
-  self.poll();
+  const double target = std::clamp(seconds, 0.0, durationValue > 0.0 ? durationValue : seconds);
+  self.requestSeek(target);
 }
 
 void luciole::MediaPlayer::setSide(int sideBound) {
   auto& self = *m_impl;
-  const int next = std::clamp(sideBound > 0 ? sideBound : 720, kMinSide, kMaxSide);
-  if (self.side.exchange(next) == next) {
-    return;
-  }
-  if (self.dimsKnown && self.sourceW > 0 && self.sourceH > 0) {
-    const auto [outWidth, outHeight] = fitTarget(self.sourceW, self.sourceH, next);
-    if (outWidth != self.targetW.load() || outHeight != self.targetH.load()) {
-      self.targetW.store(outWidth);
-      self.targetH.store(outHeight);
-      self.targetDirty.store(true);
-      self.wakeRenderThread();
-    }
-  }
+  self.side.store(std::clamp(sideBound > 0 ? sideBound : 720, kMinSide, kMaxSide));
+  self.wake();
 }
 
 luciole::MediaState luciole::MediaPlayer::state() const {

@@ -85,7 +85,7 @@ jobs:
             libxkbcommon glib2 glib-networking gvfs dbus shared-mime-info \
             gdk-pixbuf2 glycin libheif libwebp librsvg libpng \
             tomlplusplus acl libarchive xz curl libxml2 \
-            nlohmann-json stb mpv \
+            nlohmann-json stb libpulse \
             python ffmpeg ffmpegthumbnailer poppler 7zip bat \
             just clang mold github-cli
 
@@ -247,8 +247,8 @@ jobs:
           arch=('x86_64')
           url="https://github.com/${GITHUB_REPOSITORY}"
           license=('MIT')
-          depends=('acl' 'adwaita-icon-theme' 'cairo' 'curl' 'dconf' 'fontconfig' 'freetype2' 'gdk-pixbuf2' 'glib2' 'glibc' 'gsettings-desktop-schemas' 'gvfs' 'harfbuzz' 'hicolor-icon-theme' 'libarchive' 'libgcc' 'libglvnd' 'libpng' 'librsvg' 'libstdc++' 'libxkbcommon' 'libxml2' 'mpv' 'pango' 'shared-mime-info' 'tomlplusplus' 'wayland' 'xz')
-          optdepends=('ffmpeg: video and audio thumbnails and metadata' 'ffmpegthumbnailer: filmstrip edges on video thumbnails' 'poppler: PDF thumbnails and metadata' '7zip: encrypted 7z archives' 'gvfs-smb: SMB network locations' 'gvfs-dnssd: WebDAV and DNS-SD network discovery' 'gvfs-mtp: MTP support for phones and media devices' 'gvfs-afc: AFC support for iPhones and iPads' 'glib-networking: secure WebDAV (TLS)' 'xdg-terminal-exec: automatic terminal selection' 'xdg-desktop-portal: use Luciole as the Open and Save file picker')
+          depends=('acl' 'adwaita-icon-theme' 'cairo' 'curl' 'dconf' 'fontconfig' 'freetype2' 'gdk-pixbuf2' 'glib2' 'glibc' 'gsettings-desktop-schemas' 'gvfs' 'harfbuzz' 'hicolor-icon-theme' 'ffmpeg' 'libarchive' 'libgcc' 'libglvnd' 'libpng' 'libpulse' 'librsvg' 'libstdc++' 'libxkbcommon' 'libxml2' 'pango' 'shared-mime-info' 'tomlplusplus' 'wayland' 'xz')
+          optdepends=('ffmpegthumbnailer: filmstrip edges on video thumbnails' 'poppler: PDF thumbnails and metadata' '7zip: encrypted 7z archives' 'gvfs-smb: SMB network locations' 'gvfs-dnssd: WebDAV and DNS-SD network discovery' 'gvfs-mtp: MTP support for phones and media devices' 'gvfs-afc: AFC support for iPhones and iPads' 'glib-networking: secure WebDAV (TLS)' 'xdg-terminal-exec: automatic terminal selection' 'xdg-desktop-portal: use Luciole as the Open and Save file picker')
           package() {
             DESTDIR="\$pkgdir" meson install --no-rebuild -C /home/builder/src/build-arch
           }

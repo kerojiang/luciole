@@ -16,7 +16,7 @@ namespace luciole {
     std::shared_ptr<const std::vector<PreviewHighlightSpan>> highlights;
     std::shared_ptr<const FileIconImage> image;
     bool imageUpgradeFailed = false;
-    // Media playback: audio and video preview in place through libmpv instead of opening an external player.
+    // Media playback: audio and video preview in place through FFmpeg instead of opening an external player.
     std::shared_ptr<MediaPlayer> media;
     MediaState mediaState;
     MetadataFields metadata;

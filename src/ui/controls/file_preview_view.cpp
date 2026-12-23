@@ -358,7 +358,7 @@ void FilePreviewView::sync(
   const auto kind = entry ? luciole::previewKind(*entry) : luciole::PreviewKind::None;
   const bool media = kind == luciole::PreviewKind::Audio || kind == luciole::PreviewKind::Video;
   const bool video = kind == luciole::PreviewKind::Video;
-  // A playing video shows the latest mpv frame, wrapped as a prepared image; until the first frame (or for audio)
+  // A playing video shows the latest decoded frame, wrapped as a prepared image; until the first frame (or for audio)
   // the thumbnail or type icon stands in.
   std::shared_ptr<const luciole::FileIconImage> shownImage = snapshot.image;
   if (video && snapshot.media) {

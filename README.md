@@ -98,7 +98,7 @@ Luciole plus 基于上游 Luciole 1.3.0（包含 #542 解压冲突修复）。�
   - 识别并浏览 RAR `.partN.rar` 分卷集，从 `part1` 开始按顺序读取；`.rar.NNN`、`.rNN` 和 `.sNN` 命名不被视为 RAR 分卷。已知总字节数和条目数时，解压进度会一并显示。
 - **预览与媒体**
   - 在原有的纯文本和 PDF 预览之外，新增 DOC、DOCX、ODT 和 EPUB 文档的文本预览。
-  - 使用 libmpv 在窗口内播放音视频，支持播放/暂停与进度跳转，直接渲染在预览区域中。
+  - 使用 FFmpeg 解码并通过 PulseAudio 在窗口内播放音视频，支持播放/暂停与进度跳转，直接渲染在预览区域中。
 - **安装与集成**
   - 新增 `scripts/install-luciole.sh`，提供 `install`、`uninstall` 和 `status` 命令，以及 `--prefix`、`--binary`、`--no-themes` 选项；将安装的文件、链接和 MIME 关联记录到清单，升级时保留旧记录，卸载时清理遗留空目录，且从不修改 `~/.icons`。
   - 桌面入口使用 `Icon=dev.noctalia.luciole`，使程序坞和应用菜单显示 Luciole 图标。

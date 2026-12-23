@@ -98,7 +98,7 @@ Luciole plus is based on upstream Luciole 1.3.0 (including the #542 extraction-c
   - RAR `.partN.rar` volume sets are recognized and browsable, read in order from `part1` onward; `.rar.NNN`, `.rNN` and `.sNN` names are not treated as RAR volumes. Extraction progress reports total bytes and items when known.
 - **Previews and media**
   - Text preview for DOC, DOCX, ODT and EPUB documents alongside the existing plain-text and PDF previews.
-  - In-window audio and video playback using libmpv, with play/pause and seeking, rendered in the preview area.
+  - In-window audio and video playback decoded with FFmpeg and played through PulseAudio, with play/pause and seeking, rendered in the preview area.
 - **Installation and integration**
   - Added `scripts/install-luciole.sh` with `install`, `uninstall` and `status` commands, `--prefix`, `--binary` and `--no-themes` options; it records installed files, links and MIME associations in a manifest, keeps old records across upgrades, removes legacy empty directories on uninstall and never modifies `~/.icons`.
   - Desktop entries use `Icon=dev.noctalia.luciole` so the dock and application menu show the Luciole icon.

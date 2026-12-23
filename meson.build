@@ -57,7 +57,12 @@ if not cpp.has_header('stb/stb_image_resize2.h')
   error('system stb/stb_image_resize2.h is required')
 endif
 tomlplusplus = dependency('tomlplusplus', version: '>=3.4')
-mpv = dependency('mpv')
+libavformat = dependency('libavformat')
+libavcodec = dependency('libavcodec')
+libavutil = dependency('libavutil')
+libswresample = dependency('libswresample')
+libswscale = dependency('libswscale')
+pulse_simple = dependency('libpulse-simple')
 xkbcommon = dependency('xkbcommon')
 
 if cpp.get_define('_LIBCPP_VERSION', prefix: '#include <version>') != ''
@@ -386,10 +391,16 @@ thumbnails_lib = static_library('luciole-thumbnails',
     'src/thumbnails/thumbnail_worker.cpp',
   ),
   include_directories: src_inc,
-  dependencies: [model_dep, fs_dep, imaging_dep, system_dep, noctalia_ui_dep, libpng, libarchive, xml, mpv, json],
+  dependencies: [
+    model_dep, fs_dep, imaging_dep, system_dep, noctalia_ui_dep, libpng, libarchive, xml,
+    libavformat, libavcodec, libavutil, libswresample, libswscale, pulse_simple, json,
+  ],
 )
 thumbnails_dep = declare_dependency(link_with: thumbnails_lib, include_directories: src_inc,
-  dependencies: [model_dep, fs_dep, imaging_dep, noctalia_ui_dep, mpv],
+  dependencies: [
+    model_dep, fs_dep, imaging_dep, noctalia_ui_dep,
+    libavformat, libavcodec, libavutil, libswresample, libswscale, pulse_simple,
+  ],
 )
 
 wayland_client = dependency('wayland-client')

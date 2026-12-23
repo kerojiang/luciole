@@ -30,9 +30,9 @@ namespace luciole {
     std::string error;
   };
 
-  // In-window audio and video playback on libmpv: mpv decodes and drives audio output and A/V sync, while its
-  // software renderer delivers RGBA frames for the preview stage. All entry points and callbacks run on the main
-  // thread; only frame decoding runs on the internal render thread.
+  // In-window audio and video playback with FFmpeg: libavformat/libavcodec decode, libswresample feeds PulseAudio
+  // and libswscale delivers RGBA frames for the preview stage. Entry points and callbacks run on the main thread;
+  // decoding and audio output run on an internal worker thread.
   class MediaPlayer {
   public:
     MediaPlayer();

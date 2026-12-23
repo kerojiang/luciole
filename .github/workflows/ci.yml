@@ -53,7 +53,7 @@ jobs:
             libxkbcommon glib2 glib-networking gvfs dbus shared-mime-info \
             gdk-pixbuf2 glycin libheif libwebp librsvg libpng \
             tomlplusplus acl libarchive xz curl libxml2 \
-            nlohmann-json stb mpv \
+            nlohmann-json stb libpulse \
             python ffmpeg ffmpegthumbnailer poppler 7zip bat \
             just clang mold
 
@@ -166,7 +166,7 @@ jobs:
                 wayland-dev wayland-protocols mesa-dev libxkbcommon-dev \
                 freetype-dev fontconfig-dev cairo-dev pango-dev harfbuzz-dev \
                 glib-dev curl-dev libxml2-dev gdk-pixbuf-dev librsvg-dev libpng-dev \
-                acl-dev libarchive-dev xz-dev tomlplusplus-dev nlohmann-json stb mpv-dev
+                acl-dev libarchive-dev xz-dev tomlplusplus-dev nlohmann-json stb ffmpeg-dev pulseaudio-dev
               # Alpine installs stb headers directly in /usr/include.
               test -f /usr/include/stb_image_resize2.h
               mkdir -p /usr/local/include/stb
