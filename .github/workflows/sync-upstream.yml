@@ -53,7 +53,7 @@ jobs:
             merge=true
           fi
           release=false
-          if ! gh release view "fork-$latest" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+          if ! gh release view "plus-$latest" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             release=true
           fi
           echo "tag=$latest" >> "$GITHUB_OUTPUT"
@@ -112,7 +112,7 @@ jobs:
           TAG: ${{ needs.check.outputs.tag }}
         run: |
           set -euo pipefail
-          if git merge --no-ff --no-edit -m "Merge upstream $TAG into fork" "$TAG"; then
+          if git merge --no-ff --no-edit -m "Merge upstream $TAG into Luciole plus" "$TAG"; then
             exit 0
           fi
           files="$(git diff --name-only --diff-filter=U || true)"
@@ -133,7 +133,7 @@ jobs:
             echo 'git push origin main'
             echo '```'
             echo
-            echo "Once \`main\` contains \`$TAG\`, the next Upstream sync run builds and publishes \`fork-$TAG\` automatically; or run the workflow manually."
+            echo "Once \`main\` contains \`$TAG\`, the next Upstream sync run builds and publishes \`plus-$TAG\` automatically; or run the workflow manually."
             echo
             echo "Workflow run: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID"
           } > /tmp/merge-conflict.md
@@ -223,8 +223,8 @@ jobs:
             --exclude='flake.lock' \
             --exclude='build-*' \
             --exclude='result*' \
-            ./ "/home/builder/out/src/luciole-fork-${version}/"
-          tar -C /home/builder/out/src -czf "/home/builder/out/luciole-fork-${version}-src.tar.gz" "luciole-fork-${version}"
+            ./ "/home/builder/out/src/luciole-plus-${version}/"
+          tar -C /home/builder/out/src -czf "/home/builder/out/luciole-plus-${version}-src.tar.gz" "luciole-plus-${version}"
           rm -rf /home/builder/out/src
           chown -R builder:builder /home/builder
 
@@ -237,13 +237,13 @@ jobs:
             DESTDIR=/home/builder/pkgroot meson install --no-rebuild -C build-arch
           "
 
-          tar --zstd -cf "/home/builder/out/luciole-fork-${version}-x86_64.tar.zst" -C /home/builder/pkgroot usr
+          tar --zstd -cf "/home/builder/out/luciole-plus-${version}-x86_64.tar.zst" -C /home/builder/pkgroot usr
 
           cat > /home/builder/pkgsrc/PKGBUILD <<EOF
-          pkgname=luciole-fork
+          pkgname=luciole-plus
           pkgver=${version}
           pkgrel=1
-          pkgdesc="Luciole fork with AI assistant and network improvements"
+          pkgdesc="Luciole plus with AI assistant and network improvements"
           arch=('x86_64')
           url="https://github.com/${GITHUB_REPOSITORY}"
           license=('MIT')
@@ -275,12 +275,12 @@ jobs:
         run: |
           set -euo pipefail
           version="${TAG#v}"
-          fork_tag="fork-${TAG}"
+          plus_tag="plus-${TAG}"
           out=/home/builder/out
           assets=(
-            "$out/luciole-fork-${version}-1-x86_64.pkg.tar.zst"
-            "$out/luciole-fork-${version}-x86_64.tar.zst"
-            "$out/luciole-fork-${version}-src.tar.gz"
+            "$out/luciole-plus-${version}-1-x86_64.pkg.tar.zst"
+            "$out/luciole-plus-${version}-x86_64.tar.zst"
+            "$out/luciole-plus-${version}-src.tar.gz"
           )
           for asset in "${assets[@]}"; do
             if [[ ! -f "$asset" ]]; then
@@ -291,9 +291,9 @@ jobs:
 
           prev="$(git tag --list 'v*' | grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | awk -v t="$TAG" 'p && $0 == t { print p; exit } { p = $0 }')"
           {
-            echo "# Luciole fork ${TAG}"
+            echo "# Luciole plus ${TAG}"
             echo
-            echo "Fork build of upstream release [${TAG}](${UPSTREAM_WEB}/releases/tag/${TAG}) at commit \`$(git rev-parse HEAD)\`."
+            echo "Luciole plus build of upstream release [${TAG}](${UPSTREAM_WEB}/releases/tag/${TAG}) at commit \`$(git rev-parse HEAD)\`."
             echo
             echo '## Upstream changes'
             echo
@@ -302,24 +302,24 @@ jobs:
             else
               git log --no-merges --pretty=format:'- %s (%h)' "${TAG}"
             fi
-            printf '\n\n## Fork changes\n\n'
+            printf '\n\n## Luciole plus changes\n\n'
             git log --no-merges --pretty=format:'- %s (%h)' "upstream/main..HEAD"
             printf '\n\n## Assets\n\n'
-            printf -- '- `%s` - Arch Linux package: `sudo pacman -U %s`\n' "luciole-fork-${version}-1-x86_64.pkg.tar.zst" "luciole-fork-${version}-1-x86_64.pkg.tar.zst"
-            printf -- '- `%s` - install tree: `sudo tar --zstd -xf %s -C /`\n' "luciole-fork-${version}-x86_64.tar.zst" "luciole-fork-${version}-x86_64.tar.zst"
-            printf -- '- `%s` - source archive\n' "luciole-fork-${version}-src.tar.gz"
+            printf -- '- `%s` - Arch Linux package: `sudo pacman -U %s`\n' "luciole-plus-${version}-1-x86_64.pkg.tar.zst" "luciole-plus-${version}-1-x86_64.pkg.tar.zst"
+            printf -- '- `%s` - install tree: `sudo tar --zstd -xf %s -C /`\n' "luciole-plus-${version}-x86_64.tar.zst" "luciole-plus-${version}-x86_64.tar.zst"
+            printf -- '- `%s` - source archive\n' "luciole-plus-${version}-src.tar.gz"
           } > /tmp/release-notes.md
 
-          if ! git rev-parse -q --verify "refs/tags/$fork_tag" >/dev/null; then
-            git tag -a "$fork_tag" -m "Luciole fork release ${TAG} (upstream ${TAG})" HEAD
+          if ! git rev-parse -q --verify "refs/tags/$plus_tag" >/dev/null; then
+            git tag -a "$plus_tag" -m "Luciole plus release ${TAG} (upstream ${TAG})" HEAD
           fi
-          if [[ -z "$(git ls-remote --tags origin "refs/tags/$fork_tag")" ]]; then
-            git push origin "refs/tags/$fork_tag"
+          if [[ -z "$(git ls-remote --tags origin "refs/tags/$plus_tag")" ]]; then
+            git push origin "refs/tags/$plus_tag"
           fi
-          if gh release view "$fork_tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-            gh release upload "$fork_tag" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
+          if gh release view "$plus_tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release upload "$plus_tag" --repo "$GITHUB_REPOSITORY" --clobber "${assets[@]}"
           else
-            gh release create "$fork_tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
-              --title "Luciole fork ${TAG}" --notes-file /tmp/release-notes.md "${assets[@]}"
+            gh release create "$plus_tag" --repo "$GITHUB_REPOSITORY" --verify-tag \
+              --title "Luciole plus ${TAG}" --notes-file /tmp/release-notes.md "${assets[@]}"
           fi
-          echo "Published: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${fork_tag}" >> "$GITHUB_STEP_SUMMARY"
+          echo "Published: ${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}/releases/tag/${plus_tag}" >> "$GITHUB_STEP_SUMMARY"

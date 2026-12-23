@@ -326,6 +326,7 @@
       "context-none": "Folder: {dir} · No selection",
       "input-placeholder": "Type a message. Enter sends, Shift+Enter adds a new line…",
       "send": "Send",
+      "stop": "Stop",
       "copied": "Copied to clipboard",
       "script-meta": "{language} · risk: {risk}",
       "dry-run-title": "Dry run result",

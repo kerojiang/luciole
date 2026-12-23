@@ -34,6 +34,7 @@ public:
 private:
   void onConfigChanged();
   void send(const std::string& text);
+  void stop();
   void requestStep();
   void handleResponse(const std::string& raw);
   void handleAction(const luciole::ai::AiAction& action, const std::string& raw);

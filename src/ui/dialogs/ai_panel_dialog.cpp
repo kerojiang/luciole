@@ -158,10 +158,10 @@ namespace {
 } // namespace
 
 AiPanelDialog::AiPanelDialog(
-    std::function<void(const std::string&)> send, std::function<void()> confirmExecute,
+    std::function<void(const std::string&)> send, std::function<void()> stop, std::function<void()> confirmExecute,
     std::function<void()> cancelExecute, std::function<void()> close
 )
-    : m_onSend(std::move(send)), m_onConfirmExecute(std::move(confirmExecute)),
+    : m_onSend(std::move(send)), m_onStop(std::move(stop)), m_onConfirmExecute(std::move(confirmExecute)),
       m_onCancelExecute(std::move(cancelExecute)), m_onClose(std::move(close)) {
   setDirection(FlexDirection::Vertical);
   setAlign(FlexAlign::Stretch);
@@ -307,13 +307,25 @@ AiPanelDialog::AiPanelDialog(
                .enabled = false,
                .variant = ButtonVariant::Primary,
                .onClick = [this] { submitInput(); }}
+          ),
+          ui::button(
+              {.out = &m_stop,
+               .text = i18n::tr("ai.chat.stop"),
+               .variant = ButtonVariant::Default,
+               .visible = false,
+               .participatesInLayout = false,
+               .onClick = [this] {
+                 if (m_onStop) {
+                   m_onStop();
+                 }
+               }}
           )
       )
   );
 }
 
 void AiPanelDialog::submitInput() {
-  if (m_input == nullptr || m_busy || !m_configEnabled) {
+  if (m_input == nullptr || !m_configEnabled) {
     return;
   }
   const std::string text = trimmed(m_input->value());
@@ -328,7 +340,14 @@ void AiPanelDialog::submitInput() {
 
 void AiPanelDialog::updateSendEnabled() {
   if (m_send != nullptr) {
+    m_send->setVisible(!m_busy);
+    m_send->setParticipatesInLayout(!m_busy);
     m_send->setEnabled(m_configEnabled && !m_busy && m_hasInputText);
+  }
+  if (m_stop != nullptr) {
+    m_stop->setVisible(m_busy);
+    m_stop->setParticipatesInLayout(m_busy);
+    m_stop->setEnabled(true);
   }
 }
 
@@ -506,7 +525,7 @@ void AiPanelDialog::setStatus(luciole::ai::AiStatusLevel level) {
 void AiPanelDialog::setBusy(bool busy, std::string_view hint) {
   m_busy = busy;
   if (m_input != nullptr) {
-    m_input->setEnabled(m_configEnabled && !busy);
+    m_input->setEnabled(m_configEnabled);
   }
   updateSendEnabled();
   showThinking(busy, hint);
@@ -569,7 +588,7 @@ void AiPanelDialog::showThinking(bool busy, std::string_view hint) {
 void AiPanelDialog::setConfigurationEnabled(bool enabled) {
   m_configEnabled = enabled;
   if (m_input != nullptr) {
-    m_input->setEnabled(enabled && !m_busy);
+    m_input->setEnabled(enabled);
   }
   updateSendEnabled();
 }

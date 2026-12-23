@@ -26,7 +26,7 @@ A native Wayland file manager built to stay smooth: quick to start, fluid when s
 
 It offers grid, list and Miller column views, tabs, split view and rich file previews, and runs on any Wayland compositor. It also serves as the Open and Save file picker for other applications through xdg-desktop-portal. It pairs naturally with [Noctalia](https://github.com/noctalia-dev/noctalia) and [Umbriel](https://github.com/noctalia-dev/umbriel). Under the hood: C++23, direct Wayland and OpenGL ES, with no Qt or GTK.
 
-This fork builds on upstream Luciole 1.3.0 and adds an integrated AI assistant, SMB folder sharing, FTP/FTPS and NFS locations with active LAN discovery, document text previews, in-window audio/video playback and RAR archive creation; see [What's new in this fork](#whats-new-in-this-fork).
+Luciole plus builds on upstream Luciole 1.3.0 and adds an integrated AI assistant, SMB folder sharing, FTP/FTPS and NFS locations with active LAN discovery, document text previews, in-window audio/video playback and RAR archive creation; see [What's new in Luciole plus](#whats-new-in-luciole-plus).
 
 <table>
   <tr>
@@ -69,9 +69,9 @@ To understand the values and philosophy guiding the project, read our [ethos](ht
 - **Desktop integration:** SFTP, SMB, FTP/FTPS, WebDAV and NFS locations, Open With, terminal actions and [custom scripts](docs/user/scripts.md)
 - **Configuration:** built-in settings (including the AI assistant), live-reloaded TOML, icon themes and configurable colors
 
-## What's new in this fork
+## What's new in Luciole plus
 
-This fork is based on upstream Luciole 1.3.0 (including the #542 extraction-conflict fix). The following changes were added on 2026-12-22:
+Luciole plus is based on upstream Luciole 1.3.0 (including the #542 extraction-conflict fix). The following changes were added on 2026-12-22:
 
 - **AI assistant**
   - New optional panel, opened from the toolbar AI button or the **AI Assistant** context-menu entry, drawn with Luciole's own C++ UI toolkit (no GTK or Qt dependency).
@@ -110,7 +110,7 @@ luciole
 luciole ~/Downloads
 ```
 
-For a source checkout, this fork also includes a prefix-based helper:
+For a source checkout, Luciole plus also includes a prefix-based helper:
 
 ```sh
 ./scripts/install-luciole.sh install --prefix /usr/local   # or ~/.local, the default

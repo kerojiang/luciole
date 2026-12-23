@@ -176,8 +176,8 @@ void AiController::open(const std::string& instruction) {
   m_busy = false;
 
   auto root = std::make_unique<AiPanelDialog>(
-      [this](const std::string& value) { send(value); }, [this] { confirmExecution(); }, [this] { cancelExecution(); },
-      [this] { m_page.dismissPopup(); }
+      [this](const std::string& value) { send(value); }, [this] { stop(); }, [this] { confirmExecution(); },
+      [this] { cancelExecution(); }, [this] { m_page.dismissPopup(); }
   );
   auto* dialog = root.get();
   dialog->setContext(m_context.currentDirectory, m_context.selectedFiles);
@@ -220,8 +220,31 @@ void AiController::open(const std::string& instruction) {
   layoutPopup();
 }
 
+void AiController::stop() {
+  if (m_dialog == nullptr) {
+    return;
+  }
+  if (m_request) {
+    m_request->cancel();
+    m_request.reset();
+  }
+  if (m_execution) {
+    m_execution->cancel();
+    m_execution.reset();
+  }
+  ++m_generation;
+  if (m_pendingScript) {
+    m_pendingScript.reset();
+    m_dialog->setConfirmationVisible(false);
+  }
+  setBusy(false);
+  m_dialog->setStatus(m_config.config().enabled ? AiStatusLevel::Ready : AiStatusLevel::Error);
+  m_dialog->addToolMessage(i18n::tr("ai.chat.tool.cancelled"));
+  layoutPopup();
+}
+
 void AiController::send(const std::string& text) {
-  if (m_dialog == nullptr || m_busy) {
+  if (m_dialog == nullptr) {
     return;
   }
   const auto config = m_config.config();
@@ -239,6 +262,21 @@ void AiController::send(const std::string& text) {
   const std::string cleaned = trimCopy(text);
   if (cleaned.empty()) {
     return;
+  }
+  // A new user message interrupts the active turn. requestStep() increments the generation and cancels
+  // both handles, so late callbacks from the previous turn are discarded before touching m_history.
+  if (m_busy || m_request || m_execution || m_pendingScript) {
+    if (m_request) {
+      m_request->cancel();
+      m_request.reset();
+    }
+    if (m_execution) {
+      m_execution->cancel();
+      m_execution.reset();
+    }
+    ++m_generation;
+    setBusy(false);
+    m_dialog->addToolMessage(i18n::tr("ai.chat.tool.cancelled"));
   }
   if (m_pendingScript) {
     m_pendingScript.reset();
@@ -277,6 +315,10 @@ void AiController::requestStep() {
   if (m_request) {
     m_request->cancel();
     m_request.reset();
+  }
+  if (m_execution) {
+    m_execution->cancel();
+    m_execution.reset();
   }
   const std::uint64_t serial = m_generation;
   const std::weak_ptr<int> lifetime = m_lifetime;

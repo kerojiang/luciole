@@ -670,6 +670,52 @@ namespace {
       TEST_CHECK(maxSize <= fastSize);
     }
   }
+  void testRarCompressionLevels(const Fixture& fixture, Pump& pump) {
+    // RAR encoding delegates to the `rar` CLI; verify its -m0/-m3/-m5 mapping end to end.
+    const gchar* rarCli = g_find_program_in_path("rar");
+    const bool hasRarCli = rarCli != nullptr;
+    g_free(const_cast<gchar*>(rarCli));
+    if (!hasRarCli) {
+      return;
+    }
+    const auto srcDir = fixture.root / "rar_levels_src";
+    fs::create_directories(srcDir);
+    std::uint64_t seed = 7;
+    const auto next = [&] {
+      seed = seed * 6364136223846793005ULL + 1442695040888963407ULL;
+      return seed >> 33;
+    };
+    constexpr std::string_view alphabet = "abcdefghijklmnopqrstuvwxyz0123456789";
+    std::string content;
+    for (int i = 0; i < 3000; ++i) {
+      content += "Luciole compression preset test data line " + std::to_string(i % 200) + ' ';
+      for (int j = 0; j < 32; ++j) {
+        content += alphabet[next() % alphabet.size()];
+      }
+      content += '\n';
+    }
+    write(srcDir / "payload.txt", content);
+
+    const std::array levels{
+        luciole::ArchiveCompressionLevel::Fast, luciole::ArchiveCompressionLevel::Balanced,
+        luciole::ArchiveCompressionLevel::Maximum
+    };
+    std::array<std::uintmax_t, 3> sizes{};
+    for (std::size_t i = 0; i < levels.size(); ++i) {
+      const auto archive = fixture.root / ("rar-level-" + std::to_string(i) + ".rar");
+      luciole::ArchiveService service;
+      TEST_CHECK(service.compress({location(srcDir)}, location(archive), luciole::ArchiveFormat::Rar, levels[i]));
+      wait(service, pump);
+      TEST_CHECK(!service.error() && fs::exists(archive));
+      sizes[i] = fs::file_size(archive);
+      const auto dest = fixture.root / ("rar-level-out-" + std::to_string(i));
+      TEST_CHECK(service.extract(location(archive), location(dest)));
+      wait(service, pump);
+      TEST_CHECK(!service.error() && read(dest / "rar_levels_src/payload.txt") == content);
+    }
+    TEST_CHECK(sizes[0] > sizes[1]);
+    TEST_CHECK(sizes[2] <= sizes[1]);
+  }
   void testSelfNamedOutput(const Fixture& fixture, Pump& pump) {
     // Extraction places its folder beside the archive, so an archive whose suffix Luciole does not recognize must
     // never give that folder the archive's own name. Each case keeps its own stem, because an output folder and the
@@ -3612,6 +3658,7 @@ int main(int argc, char** argv) {
     testLargeSparseMember(fixture, pump);
     testLargeCatalogue(fixture);
     testCompressionPresets(fixture, pump);
+    testRarCompressionLevels(fixture, pump);
     testConflicts(fixture, pump);
     testSelfNamedOutput(fixture, pump);
     testFileHeldOutput(fixture, pump);

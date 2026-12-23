@@ -22,7 +22,7 @@ class Spinner;
 class AiPanelDialog final : public Flex, public luciole::ai::AiPanelView {
 public:
   AiPanelDialog(
-      std::function<void(const std::string&)> send, std::function<void()> confirmExecute,
+      std::function<void(const std::string&)> send, std::function<void()> stop, std::function<void()> confirmExecute,
       std::function<void()> cancelExecute, std::function<void()> close
   );
   ~AiPanelDialog() override = default;
@@ -39,18 +39,21 @@ public:
 
   // Controller helpers.
   Input* instructionInput() const { return m_input; }
+  Button* sendButton() const { return m_send; }
+  Button* stopButton() const { return m_stop; }
+  void submitInput();
   void setInstruction(std::string_view text, bool selectAll = true);
   void setConfigurationEnabled(bool enabled);
   void setConfirmationVisible(bool visible);
 
 private:
-  void submitInput();
   void updateSendEnabled();
   void scrollToBottom();
   void layoutChanged();
   void showThinking(bool busy, std::string_view hint);
   Flex* addBubbleRow(FlexJustify justify, ColorSpec fill, float maxWidth, float padding);
   std::function<void(const std::string&)> m_onSend;
+  std::function<void()> m_onStop;
   std::function<void()> m_onConfirmExecute;
   std::function<void()> m_onCancelExecute;
   std::function<void()> m_onClose;
@@ -62,6 +65,7 @@ private:
   Box* m_statusDot = nullptr;
   Input* m_input = nullptr;
   Button* m_send = nullptr;
+  Button* m_stop = nullptr;
   Button* m_confirmExecute = nullptr;
   Button* m_cancelExecute = nullptr;
   Flex* m_thinkingRow = nullptr;

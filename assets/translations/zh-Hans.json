@@ -326,6 +326,7 @@
       "context-none": "当前目录：{dir} · 未选中文件",
       "input-placeholder": "输入消息，Enter 发送，Shift+Enter 换行…",
       "send": "发送",
+      "stop": "停止",
       "copied": "已复制到剪贴板",
       "script-meta": "{language} · 风险：{risk}",
       "dry-run-title": "试运行结果",
