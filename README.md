@@ -1,19 +1,19 @@
 <p align="center">
-  <img src="assets/icons/dev.noctalia.luciole.svg" alt="Luciole Logo" width="192" />
+  <img src="assets/icons/dev.noctalia.luciole.svg" alt="Luciole 图标" width="192" />
 </p>
 
 <p align="center">
   <a href="https://github.com/noctalia-dev/luciole/commits">
-    <img src="https://img.shields.io/github/last-commit/noctalia-dev/luciole?style=for-the-badge&labelColor=FFF59B&color=FFF59B&logo=git&logoColor=070722&label=commit" alt="Last commit" />
+    <img src="https://img.shields.io/github/last-commit/noctalia-dev/luciole?style=for-the-badge&labelColor=FFF59B&color=FFF59B&logo=git&logoColor=070722&label=commit" alt="最近提交" />
   </a>
   <a href="https://github.com/noctalia-dev/luciole/releases/latest">
-    <img src="https://img.shields.io/github/v/release/noctalia-dev/luciole?style=for-the-badge&labelColor=FFF59B&color=FFF59B&logo=github&logoColor=070722&label=release" alt="Latest release" />
+    <img src="https://img.shields.io/github/v/release/noctalia-dev/luciole?style=for-the-badge&labelColor=FFF59B&color=FFF59B&logo=github&logoColor=070722&label=release" alt="最新版本" />
   </a>
   <a href="https://github.com/noctalia-dev/luciole/stargazers">
-    <img src="https://img.shields.io/github/stars/noctalia-dev/luciole?style=for-the-badge&labelColor=FFF59B&color=FFF59B&logo=github&logoColor=070722" alt="GitHub stars" />
+    <img src="https://img.shields.io/github/stars/noctalia-dev/luciole?style=for-the-badge&labelColor=FFF59B&color=FFF59B&logo=github&logoColor=070722" alt="GitHub 星标" />
   </a>
   <a href="https://docs.noctalia.dev/luciole/">
-    <img src="https://img.shields.io/badge/docs-FFF59B?style=for-the-badge&logo=gitbook&logoColor=070722&labelColor=FFF59B" alt="Documentation" />
+    <img src="https://img.shields.io/badge/docs-FFF59B?style=for-the-badge&logo=gitbook&logoColor=070722&labelColor=FFF59B" alt="文档" />
   </a>
   <a href="https://discord.noctalia.dev">
     <img src="https://img.shields.io/badge/discord-FFF59B?style=for-the-badge&labelColor=FFF59B&logo=discord&logoColor=070722" alt="Discord" />
@@ -22,117 +22,120 @@
 
 # Luciole
 
-A native Wayland file manager built to stay smooth: quick to start, fluid when scrolling through large folders, and previews that never block the window.
+[中文](README.md) · [English](README.en.md)
 
-It offers grid, list and Miller column views, tabs, split view and rich file previews, and runs on any Wayland compositor. It also serves as the Open and Save file picker for other applications through xdg-desktop-portal. It pairs naturally with [Noctalia](https://github.com/noctalia-dev/noctalia) and [Umbriel](https://github.com/noctalia-dev/umbriel). Under the hood: C++23, direct Wayland and OpenGL ES, with no Qt or GTK.
+一款以流畅为设计目标的原生 Wayland 文件管理器：启动迅速，滚动浏览大型文件夹顺滑，预览从不阻塞窗口。
 
-Luciole plus builds on upstream Luciole 1.3.0 and adds an integrated AI assistant, SMB folder sharing, FTP/FTPS and NFS locations with active LAN discovery, document text previews, in-window audio/video playback and RAR archive creation; see [What's new in Luciole plus](#whats-new-in-luciole-plus).
+它提供网格、列表和 Miller 分栏视图，支持标签页、分屏和丰富的文件预览，可运行于任意 Wayland 合成器之上。它还通过 xdg-desktop-portal 为其他应用提供「打开」和「保存」文件选择器。与 [Noctalia](https://github.com/noctalia-dev/noctalia) 和 [Umbriel](https://github.com/noctalia-dev/umbriel) 天然搭配。底层采用 C++23、直接调用 Wayland 与 OpenGL ES，不依赖 Qt 或 GTK。
+
+Luciole plus 基于上游 Luciole 1.3.0，新增集成 AI 助手、SMB 文件夹共享、带主动局域网发现的 FTP/FTPS 与 NFS 网络位置、文档文本预览、窗口内音视频播放以及 RAR 压缩包创建；详见 [Luciole plus 新增功能](#luciole-plus-新增功能)。
 
 <table>
   <tr>
-    <td><a href="assets/screenshots/quick-look.png"><img src="assets/screenshots/quick-look.png" alt="Quick Look dialog previewing a wallpaper over the grid view" width="440" /></a></td>
-    <td><a href="assets/screenshots/list-grouped.png"><img src="assets/screenshots/list-grouped.png" alt="Downloads in list view, grouped by type, with the preview pane" width="440" /></a></td>
+    <td><a href="assets/screenshots/quick-look.png"><img src="assets/screenshots/quick-look.png" alt="快速查看对话框在网格视图上预览壁纸" width="440" /></a></td>
+    <td><a href="assets/screenshots/list-grouped.png"><img src="assets/screenshots/list-grouped.png" alt="列表视图中按类型分组的下载目录及预览窗格" width="440" /></a></td>
   </tr>
   <tr>
-    <td><a href="assets/screenshots/columns-text-preview.png"><img src="assets/screenshots/columns-text-preview.png" alt="Column view with a Markdown file previewed as text" width="440" /></a></td>
-    <td><a href="assets/screenshots/split-view.png"><img src="assets/screenshots/split-view.png" alt="Split view with a wallpaper grid and the Downloads list" width="440" /></a></td>
+    <td><a href="assets/screenshots/columns-text-preview.png"><img src="assets/screenshots/columns-text-preview.png" alt="分栏视图中以文本方式预览 Markdown 文件" width="440" /></a></td>
+    <td><a href="assets/screenshots/split-view.png"><img src="assets/screenshots/split-view.png" alt="分屏视图：左侧壁纸网格，右侧下载目录列表" width="440" /></a></td>
   </tr>
 </table>
 
-## Why Luciole?
+## 为什么选择 Luciole？
 
-We wanted a file manager that responds as fast as we can move. Folders with thousands of files should open and scroll without a stutter, thumbnails should fill in as you go instead of freezing the view, and a second window should not cost a second application.
+我们希望文件管理器的响应速度跟得上手的动作：包含数千个文件的文件夹应当打开和滚动都不卡顿，缩略图应当边浏览边填充而不是冻结界面，再开一个窗口也不该等于再启动一个应用。
 
-That shaped how Luciole is built:
+这决定了 Luciole 的实现方式：
 
-- **GPU rendering:** the interface draws directly through OpenGL ES, so scrolling, zooming and resizing stay fluid even with many thumbnails on screen.
-- **Nothing blocks the window:** folder listing, file operations and thumbnail decoding run in the background, and image decoding happens in sandboxed helper processes.
-- **One process, many windows:** every window shares a single process, so extra windows and tabs stay light on memory.
-- **Shared caches:** thumbnails are reused from the standard freedesktop cache, so folders you have already browsed in other file managers appear instantly.
+- **GPU 渲染：** 界面直接通过 OpenGL ES 绘制，即使屏幕上有很多缩略图，滚动、缩放和调整窗口大小依然顺滑。
+- **不阻塞窗口：** 目录列举、文件操作和缩略图解码都在后台执行，图像解码在沙箱辅助进程中进行。
+- **单进程、多窗口：** 所有窗口共享同一个进程，额外打开窗口和标签页的内存开销很小。
+- **共享缓存：** 缩略图复用标准的 freedesktop 缓存，因此其他文件管理器中浏览过的文件夹在这里也能立即显示。
 
-It also aims to be complete enough for everyday work with archives, network shares and large photo folders, while staying consistent with the rest of the Noctalia family.
+同时，它足以胜任日常使用中的压缩包、网络共享和大型照片目录管理，并与 Noctalia 家族保持一致的体验。
 
-To understand the values and philosophy guiding the project, read our [ethos](https://noctalia.dev/ethos).
+要了解项目背后的理念与价值观，请阅读我们的 [ethos](https://noctalia.dev/ethos)。
 
-## Features
+## 功能特性
 
-- **Browsing:** grid, list and optional Miller columns, with tabs, separate windows, split view, adjustable zoom, sortable detail columns and Type/Date Modified grouping in Grid and List
-- **Navigation and search:** clickable breadcrumbs, path completion, recursive filename search and instant filtering of the current folder
-- **Thumbnails and previews:** images, video, text and PDF pages, text previews for DOC, DOCX, ODT and EPUB documents, in-window audio and video playback with play/pause and seeking, plus file and media metadata
-- **File operations:** copy, move, links, batch rename, folder merging, conflict choices, Trash and restoration, with [Undo and Redo](docs/user/undo-redo.md) for most actions
-- **Archives:** browse, create and extract ZIP, TAR, 7z and RAR archives, including split RAR volumes and password prompts for [encrypted formats](docs/user/archives.md#supported-inputs)
-- **Places:** an adaptive sidebar with shared bookmarks, mounted drives, LUKS unlock prompts and optional folder trees
-- **Network locations:** SFTP, SMB, FTP/FTPS, WebDAV and NFS folders as ordinary folders, including SMB server share listing, automatic discovery (WS-Discovery, DNS-SD and local subnet probing on standard ports) and server-side rename, copy and move
-- **Folder sharing:** share local folders over SMB through Samba usershares, with comment, writable and guest options
-- **AI assistant:** an optional, self-drawn panel for OpenAI-compatible endpoints, with Markdown replies, folder and selection context, file listing/reading/writing, and Bash or Python script generation with dry run, explicit confirmation and a configurable forbidden-command list
-- **File picker:** a [portal backend](docs/user/file-picker.md) that provides Luciole's Open and Save dialogs to other applications
-- **Desktop integration:** SFTP, SMB, FTP/FTPS, WebDAV and NFS locations, Open With, terminal actions and [custom scripts](docs/user/scripts.md)
-- **Configuration:** built-in settings (including the AI assistant), live-reloaded TOML, icon themes and configurable colors
+- **浏览：** 网格、列表和可选的 Miller 分栏视图，支持标签页、独立窗口、分屏、缩放调节、可排序的详情列，以及网格和列表视图中的按类型/修改时间分组
+- **导航与搜索：** 可点击的路径导航条、路径自动补全、递归文件名搜索以及当前文件夹的即时过滤
+- **缩略图与预览：** 图片、视频、文本和 PDF 页面预览；DOC、DOCX、ODT 与 EPUB 文档的文本预览；窗口内音视频播放（播放/暂停与进度跳转）；以及文件与媒体元数据
+- **文件操作：** 复制、移动、链接、批量重命名、文件夹合并、冲突处理选项、回收站与还原，大多数操作支持[撤销和重做](docs/user/undo-redo.md)
+- **压缩包：** 浏览、创建和解压 ZIP、TAR、7z 与 RAR 压缩包，支持分卷 RAR 以及[加密格式](docs/user/archives.md#supported-inputs)的密码输入
+- **位置：** 自适应侧边栏，包含共享书签、已挂载磁盘、LUKS 解锁提示和可选的文件夹树
+- **网络位置：** 将 SFTP、SMB、FTP/FTPS、WebDAV 和 NFS 目录当作普通文件夹使用，包括 SMB 服务器共享列表、自动发现（WS-Discovery、DNS-SD 以及标准端口的本地子网探测）和服务端重命名、复制、移动
+- **文件夹共享：** 通过 Samba usershares 以 SMB 方式共享本地文件夹，支持备注、可写和访客选项
+- **AI 助手：** 可选的自绘面板，对接 OpenAI 兼容接口，支持 Markdown 回复、当前目录与选中项上下文、文件列举/读取/写入，以及生成 Bash 或 Python 脚本（试运行、显式确认和可配置的禁用命令列表）
+- **文件选择器：** 通过 [portal 后端](docs/user/file-picker.md) 向其他应用提供 Luciole 的「打开」和「保存」对话框
+- **桌面集成：** SFTP、SMB、FTP/FTPS、WebDAV 与 NFS 位置、打开方式、终端操作以及[自定义脚本](docs/user/scripts.md)
+- **配置：** 内置设置（含 AI 助手）、热重载 TOML、图标主题和可自定义配色
 
-## What's new in Luciole plus
+## Luciole plus 新增功能
 
-Luciole plus is based on upstream Luciole 1.3.0 (including the #542 extraction-conflict fix). The following changes were added on 2026-12-22:
+Luciole plus 基于上游 Luciole 1.3.0（包含 #542 解压冲突修复）。以下改动于 2026-12-22 加入：
 
-- **AI assistant**
-  - New optional panel, opened from the toolbar AI button or the **AI Assistant** context-menu entry, drawn with Luciole's own C++ UI toolkit (no GTK or Qt dependency).
-  - Uses OpenAI-compatible `/chat/completions` endpoints (for example OpenAI, OpenRouter or Ollama) and is configured in **Settings → AI** or the `[ai]` / `[ai.safety]` tables of `config.toml`; the API key is stored in `config.toml` and environment variables are not used.
-  - Works in local folders and uses the current folder and selection as context. The model can list, read and write files, and can propose Bash or Python scripts as a dry run or an execution request. Dry runs make no changes; execution requests wait for explicit **Run**/**Cancel** confirmation when **Require confirmation** is on. Every script passes the static safety check before it runs.
-  - A static safety check blocks scripts containing the configured forbidden commands (defaults: `sudo`, `su`, `rm`, `mkfs`, `dd`, `shutdown`, `reboot`); commands not listed are allowed. Scripts that delete, move, copy, write or change permissions are flagged with warnings.
-  - Replies are rendered as Markdown: headings, paragraphs, lists, quotes, fenced code blocks, tables, horizontal rules, bold, italic, strikethrough, inline code and links; long replies wrap and scroll instead of being clipped.
-  - The input-method candidate window follows the caret in the AI panel.
-- **Context menu**
-  - Replaced the AI submenu with a direct **AI Assistant** entry that opens the panel.
-  - Added **Share This Folder** for local folders when Samba usershare tooling is available.
-- **Folder sharing (SMB)**
-  - Share, update and stop sharing a local folder through Samba usershares, with share name, comment, writable and guest options; existing shares for the folder are detected, and guest access is only offered when Samba allows it.
-- **Network locations and discovery**
-  - Added NFS (`nfs://server/export/path`), explicit FTPS (`ftps://`, default port 21), implicit FTPS (`ftpis://`, default port 990) and the `webdav://` / `webdavs://` aliases (opening `dav://` / `davs://`).
-  - DNS-SD discovery lists advertised SMB, SFTP, FTP, FTPS, WebDAV and NFS file services; advertised NFS services are shown when they include a share path.
-  - New local subnet probe scans the /24 block of every active IPv4 interface for servers that do not advertise themselves: SMB 445, FTP 21, SFTP 22 (requires an `SSH-` banner), WebDAV 80/443 (`OPTIONS /` reply with a `DAV:` header, including 401/403 replies) and NFS 2049 (export paths queried through rpcbind/mount). Only standard ports are probed; non-standard ports must be opened directly. Probe results are merged and de-duplicated with WS-Discovery and DNS-SD, and stop when the Network view closes.
-- **Archives**
-  - Create RAR archives through the `rar` CLI, with password support and optional split volumes (size in KB/MB/GB, written as `name.part1.rar`, `name.part2.rar`, …).
-  - Symbolic links are stored as links in RAR archives (`rar -ol`) instead of being followed.
-  - RAR `.partN.rar` volume sets are recognized and browsable, read in order from `part1` onward; `.rar.NNN`, `.rNN` and `.sNN` names are not treated as RAR volumes. Extraction progress reports total bytes and items when known.
-- **Previews and media**
-  - Text preview for DOC, DOCX, ODT and EPUB documents alongside the existing plain-text and PDF previews.
-  - In-window audio and video playback using libmpv, with play/pause and seeking, rendered in the preview area.
-- **Installation and integration**
-  - Added `scripts/install-luciole.sh` with `install`, `uninstall` and `status` commands, `--prefix`, `--binary` and `--no-themes` options; it records installed files, links and MIME associations in a manifest, keeps old records across upgrades, removes legacy empty directories on uninstall and never modifies `~/.icons`.
-  - Desktop entries use `Icon=dev.noctalia.luciole` so the dock and application menu show the Luciole icon.
-  - Updated protocol documentation, GVfs backend requirements, translations and tests for the new network protocols, sharing, archives and previews.
+- **AI 助手**
+  - 新增可选面板，可通过工具栏 AI 按钮或右键菜单中的 **AI Assistant** 条目打开，使用 Luciole 自研 C++ UI 工具包绘制（不依赖 GTK 或 Qt）。
+  - 对接 OpenAI 兼容的 `/chat/completions` 接口（例如 OpenAI、OpenRouter 或 Ollama），在 **设置 → AI** 或 `config.toml` 的 `[ai]` / `[ai.safety]` 表中配置；API 密钥保存在 `config.toml` 中，不使用环境变量。
+  - 在本地文件夹中工作，以当前目录和选中项为上下文。模型可以列举、读取和写入文件，并可提出 Bash 或 Python 脚本供试运行或执行。试运行不会改动任何内容；开启 **Require confirmation** 时，执行请求需要显式点击 **Run**/**Cancel** 确认。所有脚本在运行前都会经过静态安全检查。
+  - 静态安全检查会拦截包含已配置禁用命令的脚本（默认：`sudo`、`su`、`rm`、`mkfs`、`dd`、`shutdown`、`reboot`）；未列出的命令允许执行。执行删除、移动、复制、写入或权限变更的脚本会附带警告提示。
+  - 回复以 Markdown 渲染：标题、段落、列表、引用、围栏代码块、表格、分隔线、粗体、斜体、删除线、行内代码和链接；长回复自动换行并滚动，不会被截断。
+  - 输入法候选窗跟随 AI 面板中的光标位置。
+  - 可随时点击「停止」按钮打断正在生成的回复（繁忙时「停止」与「发送」按钮互斥显示）；输入框保持可用，按回车或发送新消息会取消当前轮次并立即开始新一轮对话。
+- **右键菜单**
+  - 将 AI 子菜单替换为直接打开面板的 **AI Assistant** 条目。
+  - 当系统具备 Samba usershare 工具时，为本地文件夹新增 **Share This Folder**。
+- **文件夹共享（SMB）**
+  - 通过 Samba usershares 共享、更新或停止共享本地文件夹，支持共享名、备注、可写和访客选项；自动检测该文件夹已有的共享，仅在 Samba 允许时提供访客访问选项。
+- **网络位置与发现**
+  - 新增 NFS（`nfs://server/export/path`）、显式 FTPS（`ftps://`，默认端口 21）、隐式 FTPS（`ftpis://`，默认端口 990）以及 `webdav://` / `webdavs://` 别名（对应 `dav://` / `davs://`）。
+  - DNS-SD 发现会列出广播的 SMB、SFTP、FTP、FTPS、WebDAV 与 NFS 文件服务；带共享路径的 NFS 广播服务也会显示。
+  - 新增本地子网探测，扫描每个活动 IPv4 接口的 /24 网段以发现不主动广播的服务器：SMB 445、FTP 21、SFTP 22（需有 `SSH-` 标识）、WebDAV 80/443（`OPTIONS /` 响应带 `DAV:` 头，含 401/403 响应）以及 NFS 2049（通过 rpcbind/mount 查询导出路径）。仅探测标准端口，非标准端口需直接打开。探测结果与 WS-Discovery、DNS-SD 合并去重，并在关闭「网络」视图时停止。
+- **压缩包**
+  - 通过 `rar` 命令行创建 RAR 压缩包，支持密码和可选分卷（大小以 KB/MB/GB 指定，输出为 `name.part1.rar`、`name.part2.rar` 等）。
+  - 符号链接在 RAR 压缩包中以链接形式保存（`rar -ol`），不再跟随链接。
+  - 识别并浏览 RAR `.partN.rar` 分卷集，从 `part1` 开始按顺序读取；`.rar.NNN`、`.rNN` 和 `.sNN` 命名不被视为 RAR 分卷。已知总字节数和条目数时，解压进度会一并显示。
+- **预览与媒体**
+  - 在原有的纯文本和 PDF 预览之外，新增 DOC、DOCX、ODT 和 EPUB 文档的文本预览。
+  - 使用 libmpv 在窗口内播放音视频，支持播放/暂停与进度跳转，直接渲染在预览区域中。
+- **安装与集成**
+  - 新增 `scripts/install-luciole.sh`，提供 `install`、`uninstall` 和 `status` 命令，以及 `--prefix`、`--binary`、`--no-themes` 选项；将安装的文件、链接和 MIME 关联记录到清单，升级时保留旧记录，卸载时清理遗留空目录，且从不修改 `~/.icons`。
+  - 桌面入口使用 `Icon=dev.noctalia.luciole`，使程序坞和应用菜单显示 Luciole 图标。
+  - 为新增的网络协议、共享、压缩包和预览更新了协议文档、GVfs 后端要求、翻译和测试。
 
-## Install and run
+## 安装与运行
 
-See the [installation guide](docs/user/installation.md) for Arch Linux, Fedora, Debian and Ubuntu packages, source builds and Nix. Signed release artifacts are on the [releases page](https://github.com/noctalia-dev/luciole/releases); [MAINTAINERS.md](MAINTAINERS.md) lists the trusted signers and the signature policy. Then launch Luciole from your application menu, or from a terminal:
+Arch Linux、Fedora、Debian 和 Ubuntu 的软件包、源码编译及 Nix 安装方式，请参见[安装指南](docs/user/installation.md)。签名发布产物位于[发布页面](https://github.com/noctalia-dev/luciole/releases)；[MAINTAINERS.md](MAINTAINERS.md) 列出了可信签名者与签名策略。随后可从应用菜单启动 Luciole，或在终端运行：
 
 ```sh
 luciole
 luciole ~/Downloads
 ```
 
-For a source checkout, Luciole plus also includes a prefix-based helper:
+对于源码检出，Luciole plus 还提供一个基于前缀的安装辅助脚本：
 
 ```sh
-./scripts/install-luciole.sh install --prefix /usr/local   # or ~/.local, the default
+./scripts/install-luciole.sh install --prefix /usr/local   # 或 ~/.local（默认）
 ./scripts/install-luciole.sh status --prefix /usr/local
 ./scripts/install-luciole.sh uninstall --prefix /usr/local
 ```
 
-It installs the binary, both desktop entries, translations, fonts and icons, sets the `inode/directory` default and refreshes desktop/icon caches, recording what it created so uninstall can clean it up. Use `--no-themes` to skip icon-theme syncing, or `--binary PATH` to install a specific build. For a distribution-style install to `/usr`, use `meson install -C <builddir>` as described in the [installation guide](docs/user/installation.md).
+它会安装二进制、两个桌面入口、翻译、字体和图标，设置 `inode/directory` 默认程序并刷新桌面与图标缓存，同时记录所创建的内容以便卸载时清理。使用 `--no-themes` 可跳过图标主题同步，使用 `--binary PATH` 可安装指定的构建产物。如需以发行版方式安装到 `/usr`，请按[安装指南](docs/user/installation.md)所述使用 `meson install -C <builddir>`。
 
-## Configuration
+## 配置
 
-Open Settings with Ctrl+, or from the main menu; changes apply immediately. **Settings → AI** configures the AI assistant (enabled, provider, API base URL, API key, model, request timeout, confirmation and forbidden commands). For manual configuration, use `~/.config/luciole/config.toml`. The [configuration guide](docs/user/configuration.md) covers every preference.
+按 Ctrl+, 或从主菜单打开设置，改动立即生效。**设置 → AI** 用于配置 AI 助手（启用、服务商、API 基础地址、API 密钥、模型、请求超时、确认策略与禁用命令）。手动配置可编辑 `~/.config/luciole/config.toml`。[配置指南](docs/user/configuration.md) 涵盖全部首选项。
 
-## Contributing
+## 参与贡献
 
-See [CONTRIBUTING.md](CONTRIBUTING.md) for development builds, code style, architecture and checks. Bug reports and questions go to the [issue tracker](https://github.com/noctalia-dev/luciole/issues); [Discord](https://discord.noctalia.dev) is for community chat, not support.
+开发构建、代码风格、架构与检查项请参见 [CONTRIBUTING.md](CONTRIBUTING.md)。错误报告和问题请提交到[议题跟踪器](https://github.com/noctalia-dev/luciole/issues)；[Discord](https://discord.noctalia.dev) 用于社区交流，不提供技术支持。
 
-Translations are welcome on [Noctalia Translate](https://i18n.noctalia.dev).
+欢迎通过 [Noctalia Translate](https://i18n.noctalia.dev) 贡献翻译。
 
-## Donations
+## 捐赠
 
-Donations are appreciated but completely optional.
+欢迎捐赠，但完全出于自愿。
 
 <p>
   <a href="https://www.buymeacoffee.com/noctalia">
@@ -143,14 +146,14 @@ Donations are appreciated but completely optional.
   </a>
 </p>
 
-## License
+## 许可证
 
-MIT License. See [LICENSE](LICENSE) for details.
+MIT 许可证，详情见 [LICENSE](LICENSE)。
 
-## Star History
+## 星标历史
 
 <p align="center">
   <a href="https://noctalia.dev/luciole">
-    <img src="https://api.noctalia.dev/stars-animated/luciole" alt="Star History" />
+    <img src="https://api.noctalia.dev/stars-animated/luciole" alt="星标历史" />
   </a>
 </p>
