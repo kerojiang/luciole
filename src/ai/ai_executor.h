@@ -17,20 +17,21 @@ namespace luciole::ai {
   };
 
   // Writes the script to a private (0700) temporary file under /tmp, runs it in the working directory with an
-  // argument vector (bash scriptPath / python3 scriptPath), enforces a timeout and cleans the file up afterwards.
+  // argument vector (bash scriptPath / python3 scriptPath) and cleans the file up afterwards. Scripts run until
+  // they finish or the user cancels them; there is no automatic timeout.
   class AiExecutor {
   public:
     // The risk assessment is repeated here so no caller can bypass it: Blocked scripts are refused,
     // Risky scripts require userConfirmed, Safe scripts run without confirmation.
     static ExecutionResult executeBlocking(
-        const AiConfig& config, const std::string& workingDirectory, const std::string& language,
-        const std::string& script, bool userConfirmed, const std::shared_ptr<AiExecutionHandle>& handle = {}
+        const std::string& workingDirectory, const std::string& language, const std::string& script, bool userConfirmed,
+        const std::shared_ptr<AiExecutionHandle>& handle = {}
     );
 
     // Runs executeBlocking on a worker thread; `callback` runs on the main loop context.
     static std::shared_ptr<AiExecutionHandle> executeAsync(
-        const AiConfig& config, const std::string& workingDirectory, const std::string& language,
-        const std::string& script, bool userConfirmed, std::function<void(ExecutionResult)> callback
+        const std::string& workingDirectory, const std::string& language, const std::string& script, bool userConfirmed,
+        std::function<void(ExecutionResult)> callback
     );
   };
 

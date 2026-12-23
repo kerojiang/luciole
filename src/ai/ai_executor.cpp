@@ -113,8 +113,7 @@ namespace luciole::ai {
     }
 
     ExecutionResult runProcess(
-        const std::vector<std::string>& argv, const std::string& cwd, int timeoutSeconds,
-        const std::shared_ptr<AiExecutionHandle>& handle
+        const std::vector<std::string>& argv, const std::string& cwd, const std::shared_ptr<AiExecutionHandle>& handle
     ) {
       if (argv.empty()) {
         return failure("empty command");
@@ -170,18 +169,15 @@ namespace luciole::ai {
       bool outOpen = true;
       bool errOpen = true;
       bool exited = false;
-      bool timedOut = false;
       int status = 0;
       int exitCode = -1;
-      const auto timeout = std::chrono::seconds(std::clamp(timeoutSeconds, 1, 3600));
-      const auto deadline = std::chrono::steady_clock::now() + timeout;
       const auto killGroup = [&] {
         (void)::kill(-pid, SIGKILL);
         (void)::kill(pid, SIGKILL);
       };
       while (true) {
         const bool cancelled = handle && handle->cancelled.load(std::memory_order_relaxed);
-        if (cancelled || timedOut) {
+        if (cancelled) {
           killGroup();
         }
         std::array<pollfd, 2> fds{};
@@ -229,11 +225,7 @@ namespace luciole::ai {
         if (exited && !outOpen && !errOpen) {
           break;
         }
-        if (!exited && !cancelled && !timedOut && std::chrono::steady_clock::now() >= deadline) {
-          timedOut = true;
-          killGroup();
-        }
-        if ((cancelled || timedOut) && exited) {
+        if (cancelled && exited) {
           break;
         }
       }
@@ -261,7 +253,6 @@ namespace luciole::ai {
       result.exitCode = exitCode;
       result.stdoutText = std::move(output.out);
       result.stderrText = std::move(output.err);
-      result.timedOut = timedOut;
       result.cancelled = handle && handle->cancelled.load(std::memory_order_relaxed);
       if (output.outTruncated) {
         result.stdoutText += "\n[output truncated]";
@@ -299,8 +290,8 @@ namespace luciole::ai {
   }
 
   ExecutionResult AiExecutor::executeBlocking(
-      const AiConfig& config, const std::string& workingDirectory, const std::string& language,
-      const std::string& script, bool userConfirmed, const std::shared_ptr<AiExecutionHandle>& handle
+      const std::string& workingDirectory, const std::string& language, const std::string& script, bool userConfirmed,
+      const std::shared_ptr<AiExecutionHandle>& handle
   ) {
     if (handle && handle->cancelled.load(std::memory_order_relaxed)) {
       ExecutionResult result = failure(i18n::tr("ai.error.cancelled"));
@@ -348,15 +339,7 @@ namespace luciole::ai {
     } else {
       argv = {"python3", temp.path};
     }
-    const int timeoutSeconds = std::clamp(config.timeoutSeconds, 1, 3600);
-    ExecutionResult result = runProcess(argv, cwd.string(), timeoutSeconds, handle);
-    if (result.timedOut) {
-      const std::string timeoutMessage = i18n::tr("ai.error.exec-timeout", "seconds", timeoutSeconds);
-      if (!result.stderrText.empty()) {
-        result.stderrText += '\n';
-      }
-      result.stderrText += timeoutMessage;
-    }
+    ExecutionResult result = runProcess(argv, cwd.string(), handle);
     if (result.cancelled) {
       const std::string cancelledMessage = i18n::tr("ai.error.cancelled");
       if (!result.stderrText.empty()) {
@@ -368,13 +351,12 @@ namespace luciole::ai {
   }
 
   std::shared_ptr<AiExecutionHandle> AiExecutor::executeAsync(
-      const AiConfig& config, const std::string& workingDirectory, const std::string& language,
-      const std::string& script, bool userConfirmed, std::function<void(ExecutionResult)> callback
+      const std::string& workingDirectory, const std::string& language, const std::string& script, bool userConfirmed,
+      std::function<void(ExecutionResult)> callback
   ) {
     auto handle = std::make_shared<AiExecutionHandle>();
-    std::thread([handle, config, workingDirectory, language, script, userConfirmed,
-                 callback = std::move(callback)] mutable {
-      auto result = executeBlocking(config, workingDirectory, language, script, userConfirmed, handle);
+    std::thread([handle, workingDirectory, language, script, userConfirmed, callback = std::move(callback)] mutable {
+      auto result = executeBlocking(workingDirectory, language, script, userConfirmed, handle);
       if (callback) {
         postToMain([callback = std::move(callback), result = std::move(result)] mutable {
           callback(std::move(result));

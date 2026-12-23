@@ -14,7 +14,7 @@ namespace luciole::ai {
   // One instruction requested by the model in the chat conversation. File mutations run through
   // Luciole's native OperationHub services (undoable, deletions go to Trash); scripts are risk-assessed
   // before they may run.
-  enum class AiActionKind { Reply, ReadFile, WriteFile, ListDirectory, DeleteFile, RunScript };
+  enum class AiActionKind { Reply, ReadFile, ReadImage, WriteFile, ListDirectory, DeleteFile, RunScript };
 
   // Upper bound on instructions in a single model reply (a JSON array); larger batches are rejected.
   inline constexpr std::size_t kMaxActionsPerBatch = 16;

@@ -196,16 +196,12 @@ namespace luciole::ai {
       const auto setOption = [&]<typename T>(CURLoption option, T value) {
         return curl_easy_setopt(easy.get(), option, value) == CURLE_OK;
       };
-      const long timeout = std::clamp(config.timeoutSeconds, 1, 3600);
-      const long connectTimeout = std::min<long>(10, timeout);
       if (!setOption(CURLOPT_URL, url.c_str())
           || !setOption(CURLOPT_POST, 1L)
           || !setOption(CURLOPT_POSTFIELDS, body.data())
           || !setOption(CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(body.size()))
           || !setOption(CURLOPT_HTTPHEADER, headers.get())
           || !setOption(CURLOPT_NOSIGNAL, 1L)
-          || !setOption(CURLOPT_TIMEOUT, timeout)
-          || !setOption(CURLOPT_CONNECTTIMEOUT, connectTimeout)
           || !setOption(CURLOPT_FOLLOWLOCATION, 0L)
           || !setOption(CURLOPT_PROTOCOLS_STR, "http,https")
           || !setOption(CURLOPT_ACCEPT_ENCODING, "")
@@ -221,9 +217,6 @@ namespace luciole::ai {
         return std::unexpected(i18n::tr("ai.error.cancelled"));
       }
       if (code != CURLE_OK) {
-        if (code == CURLE_OPERATION_TIMEDOUT) {
-          return std::unexpected(i18n::tr("ai.error.timeout"));
-        }
         if (code == CURLE_WRITE_ERROR && response.overflow) {
           return std::unexpected(i18n::tr("ai.error.response-too-large"));
         }

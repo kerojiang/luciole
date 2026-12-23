@@ -1056,25 +1056,6 @@ void SettingsDialog::addAiPage() {
       [](luciole::ai::AiConfig& config, const std::string& value) { config.model = value; }
   );
 
-  {
-    auto control = std::make_unique<Stepper>();
-    auto* stepper = control.get();
-    stepper->setMinWidth(180.0F);
-    stepper->setMaxWidth(180.0F);
-    stepper->setRange(1, 3600);
-    stepper->setStep(5);
-    stepper->setValueSuffix("s");
-    stepper->setOnValueCommitted([this](int value) {
-      updateAi([value](luciole::ai::AiConfig& config) { config.timeoutSeconds = value; });
-    });
-    addAiRow(i18n::tr("settings.ai.timeout.label"), i18n::tr("settings.ai.timeout.hint"), std::move(control));
-    m_aiRows.emplace_back([stepper, this] {
-      if (stepper->value() != m_ai.timeoutSeconds || !stepper->valueField()->inputArea()->focused()) {
-        stepper->setValue(m_ai.timeoutSeconds);
-      }
-    });
-  }
-
   syncAi();
 }
 
@@ -1142,7 +1123,6 @@ void SettingsDialog::addAiToggle(
 bool SettingsDialog::updateAi(const std::function<void(luciole::ai::AiConfig&)>& mutate) {
   luciole::ai::AiConfig next = m_ai;
   mutate(next);
-  next.timeoutSeconds = std::clamp(next.timeoutSeconds, 1, 3600);
   next.syncActiveProfile();
   if (const auto problem = luciole::ai::validateAiProfileForSaving(next.currentProfile()); !problem.empty()) {
     // Keep the typed text on screen so the user can correct it; `m_ai` stays at the last valid state.

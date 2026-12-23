@@ -278,6 +278,15 @@ namespace luciole::ai {
         action.path = std::string(trimView(*path));
         return action;
       }
+      if (kind == "read_image" || kind == "view_image" || kind == "open_image" || kind == "image") {
+        const auto path = jsonString(object, {"path", "file", "filename"});
+        if (!path || trimView(*path).empty()) {
+          return std::unexpected(i18n::tr("ai.error.missing-path"));
+        }
+        action.kind = AiActionKind::ReadImage;
+        action.path = std::string(trimView(*path));
+        return action;
+      }
       if (kind == "write_file" || kind == "write" || kind == "create_file") {
         const auto path = jsonString(object, {"path", "file", "filename"});
         if (!path || trimView(*path).empty()) {

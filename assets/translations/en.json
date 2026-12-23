@@ -283,7 +283,6 @@
       "network": "Network error: {detail}",
       "not-local": "The AI assistant only works in a local folder.",
       "response-too-large": "The model response exceeded 8 MiB.",
-      "timeout": "The model request timed out.",
       "unsupported-provider": "Unsupported AI provider: {provider}",
       "missing-path": "The model reply is missing a path.",
       "missing-content": "The model reply is missing content.",
@@ -294,7 +293,6 @@
       "confirmation-required": "This action needs explicit user confirmation.",
       "empty-script": "The model reply contains no script.",
       "exec-failed": "Could not start the script: {detail}",
-      "exec-timeout": "The script timed out after {seconds} seconds.",
       "invalid-action": "The action format returned by the model is invalid.",
       "invalid-working-dir": "Invalid working directory: {path}",
       "missing-script": "The model reply is missing script.",
@@ -330,6 +328,8 @@
     },
     "chat": {
       "welcome": "Chat with me, or ask me to read, list, create or delete files, or to generate and run a script (risk-assessed). Confirmed actions can be undone with Ctrl+Z.",
+      "merged": "Merged into the current turn: the model will answer the new message together with the previous one.",
+      "side-question": "Answering the new question first; the unfinished task keeps running and resumes automatically afterwards (press Stop to abandon it).",
       "backend-info": "Backend: {provider} · Model: {model}",
       "model-unset": "(not set)",
       "elapsed-seconds": "{seconds}s",
@@ -347,6 +347,8 @@
       "tool": {
         "read-ok": "Read {path} ({bytes} bytes)",
         "read-failed": "Could not read {path}: {detail}",
+        "read-image-ok": "Loaded image {path} ({bytes} bytes) into context as a vision attachment",
+        "read-image-failed": "Could not read image {path}: {detail}",
         "write-ok": "Wrote {path} ({bytes} bytes)",
         "write-failed": "Could not write {path}: {detail}",
         "list-ok": "Listed {path} ({count} entries)",
@@ -364,7 +366,6 @@
       "script-meta": "{language} script",
       "exec-title": "Execution result",
       "exit-code": "Exit code: {code}",
-      "timed-out": "(timed out)",
       "cancelled": "(cancelled)",
       "no-output": "(no output)",
       "confirm-delete": "AI wants to delete: {path} (moves to Trash, undoable with Ctrl+Z)",
@@ -2053,10 +2054,6 @@
         "openai-compatible": "OpenAI compatible"
       },
       "saved": "AI settings saved.",
-      "timeout": {
-        "hint": "Seconds to wait for the model response (1-3600).",
-        "label": "Request timeout"
-      },
       "profiles": {
         "label": "Profile",
         "hint": "Fill in the base URL, API key and model below, then click + to save them as a new profile (the previous profile stays unchanged).",

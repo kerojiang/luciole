@@ -5,6 +5,7 @@
 
 #include <chrono>
 #include <functional>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -79,7 +80,12 @@ private:
   void stopThinkingTimer();
   void refreshAttachments();
   void buildComposer();
-  Flex* addBubbleRow(FlexJustify justify, ColorSpec fill, float maxWidth, float padding);
+  // Plain Up/Down in the input recalls previously sent messages; returns true when consumed.
+  bool handleHistoryKey(std::uint32_t sym);
+  void applyHistoryText(std::string_view text);
+  void resetHistoryNavigation();
+  // Adds a message bubble with the default avatar of its sender (`assistant` or user).
+  Flex* addBubbleRow(FlexJustify justify, bool assistant, ColorSpec fill, float maxWidth, float padding);
   std::function<void(const std::string&, const std::vector<luciole::ai::AiAttachment>&)> m_onSend;
   std::function<void()> m_onStop;
   std::function<void()> m_onConfirmExecute;
@@ -111,6 +117,9 @@ private:
   Input* m_fileInput = nullptr;
   Button* m_attachButton = nullptr;
   std::vector<luciole::ai::AiAttachment> m_pendingAttachments;
+  std::vector<std::string> m_sentHistory;
+  std::optional<std::size_t> m_historyIndex;
+  std::string m_historyDraft;
   unsigned int m_copyNoticeTimer = 0;
   unsigned int m_thinkingTimer = 0;
   std::chrono::steady_clock::time_point m_busyStarted;

@@ -3162,6 +3162,7 @@ void BrowserPage::prepareFrame(bool, bool layout) {
   m_transferController.syncConflict();
   m_trashController.onFrame();
   m_createController.onFrame();
+  m_aiController.onFrame();
   m_propertiesController.onFrame();
   m_batchRename.onFrame();
   m_renameController.onFrame();

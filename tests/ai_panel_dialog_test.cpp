@@ -1,5 +1,8 @@
+#include "core/input/key_modifiers.h"
+#include "render/scene/input_dispatcher.h"
 #include "test_check.h"
 #include "ui/controls/button.h"
+#include "ui/controls/glyph.h"
 #include "ui/controls/input.h"
 #include "ui/controls/label.h"
 #include "ui/controls/select.h"
@@ -8,6 +11,7 @@
 #include <print>
 #include <string>
 #include <vector>
+#include <xkbcommon/xkbcommon-keysyms.h>
 
 namespace {
   void testStopSendExclusiveAndSubmitWhileBusy() {
@@ -28,17 +32,20 @@ namespace {
     TEST_CHECK(!dialog.stopButton()->visible());
 
     dialog.setBusy(true, "thinking");
-    TEST_CHECK(!dialog.sendButton()->visible());
+    TEST_CHECK(dialog.sendButton()->visible());
+    TEST_CHECK(dialog.sendButton()->enabled());
     TEST_CHECK(dialog.stopButton()->visible());
     TEST_CHECK(dialog.stopButton()->enabled());
     TEST_CHECK(dialog.instructionInput()->enabled());
 
-    // Enter while busy submits the new message and lets the controller interrupt the active turn.
-    dialog.setInstruction("stop and do something else", false);
+    // Enter while busy submits the new message; the controller queues it without interrupting the active turn.
+    dialog.setInstruction("send another question", false);
     dialog.submitInput();
     TEST_CHECK(sent.size() == 1);
-    TEST_CHECK(sent.front() == "stop and do something else");
+    TEST_CHECK(sent.front() == "send another question");
     TEST_CHECK(dialog.instructionInput()->value().empty());
+    // With no text and while busy, the send button stays hidden.
+    TEST_CHECK(!dialog.sendButton()->visible());
 
     dialog.setBusy(false);
     TEST_CHECK(dialog.sendButton()->visible());
@@ -258,6 +265,116 @@ namespace {
     dialog.removePendingAttachment(0);
     TEST_CHECK(dialog.pendingAttachments().empty());
   }
+
+  std::size_t countGlyphs(Node& node) {
+    std::size_t count = dynamic_cast<Glyph*>(&node) != nullptr ? 1 : 0;
+    for (const auto& child : node.children()) {
+      count += countGlyphs(*child);
+    }
+    return count;
+  }
+
+  void testHistoryNavigation() {
+    std::vector<std::string> sent;
+    AiPanelDialog dialog(
+        [&](const std::string& text, const std::vector<luciole::ai::AiAttachment>&) { sent.push_back(text); }, [] {},
+        [] {}, [] {}, [] {}
+    );
+    InputDispatcher dispatcher;
+    dispatcher.setSceneRoot(&dialog);
+    dispatcher.setFocus(dialog.instructionInput()->inputArea());
+    const auto pressKey = [&](std::uint32_t sym, std::uint32_t modifiers = 0) {
+      dispatcher.keyEvent(sym, 0, modifiers, true, false);
+    };
+    const auto value = [&] { return dialog.instructionInput()->value(); };
+
+    // No message sent yet: Up/Down do not fill anything.
+    pressKey(XKB_KEY_Up);
+    TEST_CHECK(value().empty());
+    pressKey(XKB_KEY_Down);
+    TEST_CHECK(value().empty());
+
+    dialog.setInstruction("first", false);
+    dialog.submitInput();
+    dialog.setInstruction("second", false);
+    dialog.submitInput();
+    TEST_CHECK(sent.size() == 2);
+    TEST_CHECK(value().empty());
+
+    // Up walks back through sent messages and stops at the oldest one.
+    pressKey(XKB_KEY_Up);
+    TEST_CHECK(value() == "second");
+    pressKey(XKB_KEY_Up);
+    TEST_CHECK(value() == "first");
+    pressKey(XKB_KEY_Up);
+    TEST_CHECK(value() == "first");
+
+    // Down walks forward and restores the draft that was present before navigating.
+    dialog.setInstruction("draft", false);
+    pressKey(XKB_KEY_Up);
+    TEST_CHECK(value() == "second");
+    pressKey(XKB_KEY_Down);
+    TEST_CHECK(value() == "draft");
+    pressKey(XKB_KEY_Down);
+    TEST_CHECK(value() == "draft");
+
+    // Plain Down from the newest entry restores the saved draft.
+    pressKey(XKB_KEY_Up);
+    TEST_CHECK(value() == "second");
+    pressKey(XKB_KEY_Down);
+    TEST_CHECK(value() == "draft");
+
+    // Editing a recalled entry ends history browsing; Down no longer replaces the edit.
+    pressKey(XKB_KEY_Up);
+    TEST_CHECK(value() == "second");
+    dispatcher.keyEvent(XKB_KEY_x, 'x', 0, true, false);
+    TEST_CHECK(value() == "secondx");
+    pressKey(XKB_KEY_Down);
+    TEST_CHECK(value() == "secondx");
+
+    // Modifier chords (for example Shift+Up for selection) are not treated as history navigation.
+    dialog.setInstruction("current", false);
+    pressKey(XKB_KEY_Up, KeyMod::Shift);
+    TEST_CHECK(value() == "current");
+
+    // Attachment-only sends and whitespace-only input do not add empty history entries.
+    const luciole::ai::AiAttachment file{
+        .kind = luciole::ai::AiAttachmentKind::Text, .name = "a.txt", .mimeType = "text/plain", .data = "body"
+    };
+    TEST_CHECK(dialog.addPendingAttachment(file));
+    dialog.setInstruction("   ", false);
+    dialog.submitInput();
+    dialog.setInstruction("  spaced  ", false);
+    dialog.submitInput();
+    pressKey(XKB_KEY_Up);
+    TEST_CHECK(value() == "spaced");
+    pressKey(XKB_KEY_Up);
+    TEST_CHECK(value() == "second");
+    pressKey(XKB_KEY_Up);
+    TEST_CHECK(value() == "first");
+  }
+
+  void testMessageAvatars() {
+    AiPanelDialog dialog(
+        [](const std::string&, const std::vector<luciole::ai::AiAttachment>&) {}, [] {}, [] {}, [] {}, [] {}
+    );
+    const std::size_t initialGlyphs = countGlyphs(dialog);
+    dialog.addUserMessage("hello", {});
+    TEST_CHECK(countGlyphs(dialog) == initialGlyphs + 1);
+    dialog.addAssistantMessage("reply");
+    TEST_CHECK(countGlyphs(dialog) == initialGlyphs + 2);
+
+    // User messages with only attachments still carry an avatar.
+    const luciole::ai::AiAttachment file{
+        .kind = luciole::ai::AiAttachmentKind::Text, .name = "a.txt", .mimeType = "text/plain", .data = "body"
+    };
+    dialog.addUserMessage("", {file});
+    TEST_CHECK(countGlyphs(dialog) == initialGlyphs + 3);
+
+    // Centered tool/status lines stay avatar-free.
+    dialog.addToolMessage("tool output");
+    TEST_CHECK(countGlyphs(dialog) == initialGlyphs + 3);
+  }
 } // namespace
 
 int main() {
@@ -266,6 +383,8 @@ int main() {
     testHeaderProfileSelectAndIconButtons();
     testPendingAttachmentsAndPaste();
     testInputAndProfileEdges();
+    testHistoryNavigation();
+    testMessageAvatars();
     std::println("ai panel dialog tests passed");
     return 0;
   } catch (const std::exception& error) {

@@ -13,6 +13,7 @@
 #include "operations/create_service.h"
 #include "operations/trash_service.h"
 #include "render/scene/input_dispatcher.h"
+#include "ui/browser/file_error_text.h"
 #include "ui/controls/input.h"
 #include "ui/dialogs/ai_panel_dialog.h"
 #include "wayland/popup_surface.h"
@@ -27,7 +28,7 @@
 
 namespace {
   using luciole::ai::AiStatusLevel;
-  constexpr int kMaxStepsPerTurn = 8;
+  constexpr int kMaxStepsPerTurn = 32;
   constexpr std::size_t kMaxToolResultChars = 120000;
 
   std::string trimCopy(std::string_view text) {
@@ -40,6 +41,25 @@ namespace {
     return std::string(text);
   }
 
+  // Text shown for a side-question answer: its Reply content when the model obeyed the side
+  // instruction, otherwise the raw model text so the answer is never silently dropped.
+  std::string extractSideReplyText(const std::string& raw) {
+    const auto actions = luciole::ai::parseAiActions(raw);
+    if (!actions) {
+      return raw;
+    }
+    std::string text;
+    for (const auto& action : *actions) {
+      if (action.kind == luciole::ai::AiActionKind::Reply) {
+        if (!text.empty()) {
+          text += "\n\n";
+        }
+        text += action.content;
+      }
+    }
+    return text.empty() ? raw : text;
+  }
+
 } // namespace
 
 AiController::AiController(PageContext& page) : m_page(page) {
@@ -48,12 +68,16 @@ AiController::AiController(PageContext& page) : m_page(page) {
 
 AiController::~AiController() {
   m_config.setChangedCallback({});
+  resetSideQuestion();
   ++m_generation;
   if (m_request) {
     m_request->cancel();
   }
   if (m_execution) {
     m_execution->cancel();
+  }
+  if (m_write && m_write->job && m_write->job->running()) {
+    m_write->job->cancel();
   }
 }
 
@@ -113,11 +137,121 @@ void AiController::setBusy(bool busy, std::string_view hint) {
 }
 
 void AiController::finishTurn() {
+  if (m_side) {
+    // The main task finished while a side question is still being answered: let the answer arrive
+    // first, then close the turn so both messages keep their context.
+    m_pendingResume = PendingResume::FinishTurn;
+    return;
+  }
+  flushSideHistory();
   setBusy(false);
   if (m_dialog != nullptr) {
     m_dialog->setStatus(AiStatusLevel::Ready);
   }
   layoutPopup();
+}
+
+void AiController::flushSideHistory() {
+  if (m_sideHistory.empty()) {
+    return;
+  }
+  for (auto& message : m_sideHistory) {
+    m_history.push_back(std::move(message));
+  }
+  m_sideHistory.clear();
+}
+
+void AiController::resetSideQuestion() {
+  ++m_sideGeneration;
+  if (m_side) {
+    if (m_side->request) {
+      m_side->request->cancel();
+    }
+    m_side.reset();
+  }
+  m_sideHistory.clear();
+  m_pendingResume = PendingResume::None;
+}
+
+void AiController::resumeAfterSideQuestion() {
+  const PendingResume resume = m_pendingResume;
+  m_pendingResume = PendingResume::None;
+  if (resume == PendingResume::RequestStep) {
+    requestStep();
+  } else if (resume == PendingResume::FinishTurn) {
+    finishTurn();
+  }
+}
+
+void AiController::startSideQuestion() {
+  if (m_dialog == nullptr || !m_side) {
+    return;
+  }
+  const auto config = m_config.config();
+  std::string error = luciole::ai::AiClient::validateConfig(config);
+  if (!config.enabled) {
+    error = i18n::tr("ai.error.disabled");
+  }
+  if (!error.empty()) {
+    if (m_side->request) {
+      m_side->request->cancel();
+    }
+    m_side.reset();
+    ++m_sideGeneration;
+    m_dialog->addToolMessage(i18n::tr("ai.chat.tool.request-failed", "detail", error), true);
+    resumeAfterSideQuestion();
+    layoutPopup();
+    return;
+  }
+  if (m_side->request) {
+    m_side->request->cancel();
+    m_side->request.reset();
+  }
+  std::vector<luciole::ai::AiMessage> messages = m_history;
+  // Hide the not-yet-finished tool action from the side request so the model answers only the new
+  // question instead of repeating the running action.
+  if (!messages.empty() && messages.back().role == "assistant") {
+    messages.pop_back();
+  }
+  for (const auto& message : m_sideHistory) {
+    messages.push_back(message);
+  }
+  for (const auto& message : m_side->messages) {
+    messages.push_back(message);
+  }
+  std::string systemPrompt = luciole::ai::buildAiSystemPrompt(config, m_context);
+  systemPrompt += "\n\n用户在你执行任务的过程中插入了一个新问题。请只针对这个新问题输出单个 "
+                  "{\"type\":\"reply\",\"content\":\"...\"} JSON 对象，不要调用任何工具，也不要重复之前的操作；"
+                  "之前未完成的任务会在回答之后继续，不要主动中断或放弃它。";
+  const std::uint64_t serial = ++m_sideGeneration;
+  const std::weak_ptr<int> lifetime = m_lifetime;
+  m_side->request = luciole::ai::AiClient::chatAsync(
+      config, std::move(systemPrompt), std::move(messages),
+      [this, lifetime, serial](std::expected<std::string, std::string> result) {
+        if (lifetime.expired() || serial != m_sideGeneration || !m_side || m_dialog == nullptr) {
+          return;
+        }
+        m_side->request.reset();
+        if (!result) {
+          if (result.error() != i18n::tr("ai.error.cancelled")) {
+            m_dialog->addToolMessage(i18n::tr("ai.chat.tool.request-failed", "detail", result.error()), true);
+          }
+          m_side.reset();
+          resumeAfterSideQuestion();
+          layoutPopup();
+          return;
+        }
+        m_dialog->addAssistantMessage(extractSideReplyText(*result));
+        auto pending = std::move(m_side->messages);
+        m_side.reset();
+        for (auto& message : pending) {
+          m_sideHistory.push_back(std::move(message));
+        }
+        m_sideHistory.push_back({.role = "assistant", .content = *result, .attachments = {}});
+        resumeAfterSideQuestion();
+        layoutPopup();
+      }
+  );
 }
 
 void AiController::appendBatchResult(const std::string& text) {
@@ -127,14 +261,25 @@ void AiController::appendBatchResult(const std::string& text) {
   m_batchResults += text;
 }
 
-void AiController::appendToolResult(const std::string& text) {
+void AiController::appendToolResult(
+    const std::string& text, const std::vector<luciole::ai::AiAttachment>& attachments
+) {
+  if (!attachments.empty()) {
+    // Keep the context bounded while the assistant works with screenshots: a new tool-result image
+    // replaces the images of earlier read_image tool results. Images attached by the user stay untouched.
+    for (auto& message : m_history) {
+      if (message.role == "user" && message.content.starts_with("[工具结果]") && !message.attachments.empty()) {
+        message.attachments.clear();
+      }
+    }
+  }
   std::string content = "[工具结果]\n";
   content += text;
   if (content.size() > kMaxToolResultChars) {
     content.resize(kMaxToolResultChars);
     content += "\n…（工具结果过长，已截断）";
   }
-  m_history.push_back({.role = "user", .content = std::move(content), .attachments = {}});
+  m_history.push_back({.role = "user", .content = std::move(content), .attachments = attachments});
 }
 
 void AiController::clearInterruptedWork() {
@@ -147,10 +292,17 @@ void AiController::clearInterruptedWork() {
     m_execution.reset();
   }
   ++m_generation;
+  resetSideQuestion();
+  if (m_write && m_write->job && m_write->job->running()) {
+    m_write->job->cancel();
+  }
+  m_write.reset();
+  m_writeDirty = false;
   m_pending.reset();
   m_queue.clear();
   m_queueIndex = 0;
   m_batchResults.clear();
+  m_batchAttachments.clear();
   if (m_dialog != nullptr) {
     m_dialog->setConfirmationVisible(false);
   }
@@ -191,10 +343,17 @@ void AiController::open(const std::string& instruction) {
     m_execution->cancel();
     m_execution.reset();
   }
+  if (m_write && m_write->job && m_write->job->running()) {
+    m_write->job->cancel();
+  }
+  m_write.reset();
+  m_writeDirty = false;
+  resetSideQuestion();
   m_history.clear();
   m_queue.clear();
   m_queueIndex = 0;
   m_batchResults.clear();
+  m_batchAttachments.clear();
   m_pending.reset();
   m_steps = 0;
   m_busy = false;
@@ -228,13 +387,20 @@ void AiController::open(const std::string& instruction) {
     if (m_execution) {
       m_execution->cancel();
     }
+    if (m_write && m_write->job && m_write->job->running()) {
+      m_write->job->cancel();
+    }
     m_dialog = nullptr;
     m_request.reset();
     m_execution.reset();
+    m_write.reset();
+    m_writeDirty = false;
+    resetSideQuestion();
     m_pending.reset();
     m_queue.clear();
     m_queueIndex = 0;
     m_batchResults.clear();
+    m_batchAttachments.clear();
     m_history.clear();
     m_busy = false;
     m_page.focusFileList();
@@ -308,18 +474,39 @@ void AiController::send(const std::string& text, const std::vector<luciole::ai::
   if (cleaned.empty() && attachments.empty()) {
     return;
   }
-  // A new user message interrupts the active turn (request, script, confirmation or pending batch).
-  if (m_busy || m_request || m_execution || m_pending || !m_queue.empty()) {
-    clearInterruptedWork();
-    setBusy(false);
-    m_dialog->addToolMessage(i18n::tr("ai.chat.tool.cancelled"));
-  }
   m_dialog->addUserMessage(cleaned, attachments);
-  m_history.push_back(
-      {.role = "user",
-       .content = cleaned.empty() ? i18n::tr("ai.chat.attachment-only-prompt") : cleaned,
-       .attachments = attachments}
-  );
+  const luciole::ai::AiMessage message{
+      .role = "user",
+      .content = cleaned.empty() ? i18n::tr("ai.chat.attachment-only-prompt") : cleaned,
+      .attachments = attachments
+  };
+
+  // The model is generating a reply: cancel only that in-flight HTTP request and ask again with the
+  // new question appended. Task history, batches and pending work stay untouched so nothing is lost.
+  if (m_request) {
+    m_request->cancel();
+    m_request.reset();
+    ++m_generation;
+    m_dialog->addToolMessage(i18n::tr("ai.chat.merged"));
+    m_history.push_back(message);
+    m_steps = 0;
+    requestStep();
+    return;
+  }
+  // A tool action, file write or confirmation is in progress: never cancel or discard it. Answer the
+  // new question on the side while the task keeps running; the answer is merged into the history and
+  // the task resumes automatically afterwards until it finishes or the user presses Stop.
+  if (m_side || m_execution || m_write || m_pending || !m_queue.empty() || m_busy) {
+    if (!m_side) {
+      m_side = SideQuestion{};
+    }
+    m_side->messages.push_back(message);
+    m_dialog->addToolMessage(i18n::tr("ai.chat.side-question"));
+    startSideQuestion();
+    layoutPopup();
+    return;
+  }
+  m_history.push_back(message);
   m_steps = 0;
   requestStep();
 }
@@ -412,6 +599,13 @@ void AiController::requestStep() {
   if (m_dialog == nullptr) {
     return;
   }
+  flushSideHistory();
+  if (m_side) {
+    // A side question is still being answered: wait for its answer and resume this step afterwards,
+    // without cancelling the original task.
+    m_pendingResume = PendingResume::RequestStep;
+    return;
+  }
   const auto config = m_config.config();
   if (!config.enabled) {
     m_dialog->setStatus(AiStatusLevel::Error);
@@ -491,6 +685,7 @@ void AiController::handleResponse(const std::string& raw) {
   m_queue = std::move(*actions);
   m_queueIndex = 0;
   m_batchResults.clear();
+  m_batchAttachments.clear();
   runNextAction();
 }
 
@@ -502,7 +697,9 @@ void AiController::abortBatch(const std::string& toolText) {
 
 void AiController::finishBatch() {
   const std::string results = std::move(m_batchResults);
+  auto attachments = std::move(m_batchAttachments);
   m_batchResults.clear();
+  m_batchAttachments.clear();
   m_queue.clear();
   m_queueIndex = 0;
   if (m_dialog == nullptr) {
@@ -512,7 +709,7 @@ void AiController::finishBatch() {
     finishTurn();
     return;
   }
-  appendToolResult(results);
+  appendToolResult(results, attachments);
   requestStep();
 }
 
@@ -524,17 +721,24 @@ void AiController::runNextAction() {
       // parseAiActions rejects Reply inside a batch; handle defensively if it ever appears.
       m_dialog->addAssistantMessage(action.content);
       m_batchResults.clear();
+      m_batchAttachments.clear();
       m_queue.clear();
       m_queueIndex = 0;
       finishTurn();
       return;
     case luciole::ai::AiActionKind::ReadFile:
-    case luciole::ai::AiActionKind::WriteFile:
+    case luciole::ai::AiActionKind::ReadImage:
     case luciole::ai::AiActionKind::ListDirectory:
       // A failed or rejected step stops the rest of the batch: the model re-plans from the returned result.
       if (!runFileAction(action)) {
         m_queueIndex = m_queue.size();
       }
+      break;
+    case luciole::ai::AiActionKind::WriteFile:
+      if (startWriteFile(action)) {
+        return;
+      }
+      m_queueIndex = m_queue.size();
       break;
     case luciole::ai::AiActionKind::DeleteFile: {
       const auto confined = luciole::ai::confineAiPath(m_context.currentDirectory, action.path);
@@ -590,49 +794,45 @@ bool AiController::runFileAction(const luciole::ai::AiAction& action) {
     }
     return result.ok;
   }
-  case luciole::ai::AiActionKind::WriteFile: {
+  case luciole::ai::AiActionKind::ReadImage: {
     if (!confined) {
       m_dialog->addToolMessage(i18n::tr("ai.error.path-outside", "path", action.path), true);
-      appendBatchResult("写入文件被拒绝：路径超出当前工作目录：" + action.path);
+      appendBatchResult("读取图片被拒绝：路径超出当前工作目录：" + action.path);
       return false;
     }
-    const std::filesystem::path target(*confined);
+    auto attachment = luciole::ai::loadAttachmentFromFile(*confined);
+    if (!attachment) {
+      m_dialog->addToolMessage(
+          i18n::tr("ai.chat.tool.read-image-failed", "path", *confined, "detail", attachment.error()), true
+      );
+      appendBatchResult("读取图片：" + *confined + "\n状态：失败\n原因：" + attachment.error());
+      return false;
+    }
+    if (attachment->kind != luciole::ai::AiAttachmentKind::Image) {
+      const std::string detail = i18n::tr("ai.attachment.error.unsupported-image", "name", attachment->name);
+      m_dialog->addToolMessage(i18n::tr("ai.chat.tool.read-image-failed", "path", *confined, "detail", detail), true);
+      appendBatchResult("读取图片：" + *confined + "\n状态：失败\n原因：" + detail);
+      return false;
+    }
+    if (m_batchAttachments.size() >= luciole::ai::kMaxPendingAttachments) {
+      const std::string detail =
+          i18n::tr("ai.attachment.error.too-many", "limit", static_cast<long>(luciole::ai::kMaxPendingAttachments));
+      m_dialog->addToolMessage(i18n::tr("ai.chat.tool.read-image-failed", "path", *confined, "detail", detail), true);
+      appendBatchResult("读取图片：" + *confined + "\n状态：失败\n原因：" + detail);
+      return false;
+    }
     std::error_code ec;
-    if (std::filesystem::exists(target, ec)) {
-      m_dialog->addToolMessage(i18n::tr("ai.error.overwrite-denied", "path", *confined), true);
-      appendBatchResult("写入文件被拒绝：目标已存在，AI 不允许覆盖：" + *confined);
-      return false;
-    }
-    const auto parent = target.parent_path();
-    if (!std::filesystem::is_directory(parent, ec)) {
-      m_dialog->addToolMessage(
-          i18n::tr("ai.chat.tool.write-failed", "path", *confined, "detail", "parent directory missing"), true
-      );
-      appendBatchResult("写入文件失败：父目录不存在：" + parent.string());
-      return false;
-    }
-    // Every AI write is a single native CreateService job: its CreateReceipt is recorded by
-    // OperationHub, so Ctrl+Z reverses the creation through Luciole's own Undo/Redo stack.
-    auto job = m_page.jobs().create<luciole::CreateService>();
-    auto& creator = job->service<luciole::CreateService>();
-    if (!creator.prepareText(luciole::Location::fromPath(parent.string()), action.content)
-        || !creator.create(target.filename().string())) {
-      m_dialog->addToolMessage(
-          i18n::tr("ai.chat.tool.write-failed", "path", *confined, "detail", "create service busy"), true
-      );
-      appendBatchResult("写入文件失败：原生创建服务不可用：" + *confined);
-      return false;
-    }
-    m_dialog->addToolMessage(
-        i18n::tr("ai.chat.tool.write-ok", "path", *confined, "bytes", static_cast<long>(action.content.size()))
-    );
+    const auto fileSize = std::filesystem::file_size(*confined, ec);
+    const auto bytes = ec ? static_cast<long>(attachment->data.size()) : static_cast<long>(fileSize);
+    m_batchAttachments.push_back(std::move(*attachment));
+    m_dialog->addToolMessage(i18n::tr("ai.chat.tool.read-image-ok", "path", *confined, "bytes", bytes));
     appendBatchResult(
-        "写入文件："
+        "读取图片："
         + *confined
-        + "\n状态：已纳入原生 Undo 栈（Ctrl+Z 可撤销）\n字节数："
-        + std::to_string(action.content.size())
+        + "\n状态：成功\n说明：图片已作为视觉附件附在这条工具结果消息中，你可以直接看到图片内容。"
+          "\n字节数："
+        + std::to_string(bytes)
     );
-    m_page.browser().refresh();
     return true;
   }
   case luciole::ai::AiActionKind::ListDirectory: {
@@ -655,6 +855,140 @@ bool AiController::runFileAction(const luciole::ai::AiAction& action) {
   default:
     return false;
   }
+}
+
+bool AiController::startWriteFile(const luciole::ai::AiAction& action) {
+  const auto confined = luciole::ai::confineAiPath(m_context.currentDirectory, action.path);
+  if (!confined) {
+    m_dialog->addToolMessage(i18n::tr("ai.error.path-outside", "path", action.path), true);
+    appendBatchResult("写入文件被拒绝：路径超出当前工作目录：" + action.path);
+    return false;
+  }
+  const std::filesystem::path target(*confined);
+  std::error_code ec;
+  if (std::filesystem::exists(target, ec)) {
+    m_dialog->addToolMessage(i18n::tr("ai.error.overwrite-denied", "path", *confined), true);
+    appendBatchResult("写入文件被拒绝：目标已存在，AI 不允许覆盖：" + *confined);
+    return false;
+  }
+  const auto parent = target.parent_path();
+  if (!std::filesystem::is_directory(parent, ec)) {
+    m_dialog->addToolMessage(
+        i18n::tr("ai.chat.tool.write-failed", "path", *confined, "detail", "parent directory missing"), true
+    );
+    appendBatchResult("写入文件失败：父目录不存在：" + parent.string());
+    return false;
+  }
+  // Every AI write is a single native CreateService job: its CreateReceipt is recorded by
+  // OperationHub, so Ctrl+Z reverses the creation through Luciole's own Undo/Redo stack.
+  auto job = m_page.jobs().create<luciole::CreateService>(JobScope::Page);
+  auto& creator = job->service<luciole::CreateService>();
+  const std::weak_ptr<int> lifetime = m_lifetime;
+  job->whenIdle([this, lifetime](OperationJob&) {
+    if (!lifetime.expired()) {
+      m_writeDirty = true;
+    }
+  });
+  m_write = PendingWrite{
+      .job = std::move(job),
+      .path = *confined,
+      .parentPath = parent.string(),
+      .filename = target.filename().string(),
+      .bytes = action.content.size(),
+      .phase = PendingWrite::Phase::Preparing
+  };
+  m_writeDirty = false;
+  if (!creator.prepareText(luciole::Location::fromPath(m_write->parentPath), action.content)) {
+    m_write->job->whenIdle({});
+    m_write.reset();
+    m_dialog->addToolMessage(
+        i18n::tr("ai.chat.tool.write-failed", "path", *confined, "detail", "create service busy"), true
+    );
+    appendBatchResult("写入文件失败：原生创建服务不可用：" + *confined);
+    return false;
+  }
+  setBusy(true, i18n::tr("common.creating"));
+  m_dialog->setStatus(AiStatusLevel::Busy);
+  layoutPopup();
+  return true;
+}
+
+void AiController::onFrame() {
+  if (!std::exchange(m_writeDirty, false)) {
+    return;
+  }
+  if (!m_write || !m_write->job) {
+    return;
+  }
+  if (m_dialog == nullptr) {
+    if (m_write->job->running()) {
+      m_write->job->cancel();
+    }
+    m_write.reset();
+    return;
+  }
+  auto& job = *m_write->job;
+  if (job.running()) {
+    return;
+  }
+  auto& creator = job.service<luciole::CreateService>();
+  const auto& snapshot = creator.snapshot();
+  const auto errorDetail = [&snapshot] {
+    return snapshot.error ? luciole::nameErrorText(*snapshot.error, i18n::tr("create.error.destination-gone"))
+                          : std::string(i18n::tr("create.error.destination-unavailable"));
+  };
+  if (m_write->phase == PendingWrite::Phase::Preparing) {
+    if (snapshot.status == luciole::CreateStatus::Ready) {
+      m_write->phase = PendingWrite::Phase::Creating;
+      const std::weak_ptr<int> lifetime = m_lifetime;
+      job.whenIdle([this, lifetime](OperationJob&) {
+        if (!lifetime.expired()) {
+          m_writeDirty = true;
+        }
+      });
+      m_page.jobs().follow(job);
+      if (!creator.create(m_write->filename)) {
+        const auto detail = errorDetail();
+        const auto path = m_write->path;
+        const auto bytes = m_write->bytes;
+        finishWriteFile(false, detail, path, bytes);
+      }
+      return;
+    }
+    if (snapshot.status == luciole::CreateStatus::Error || snapshot.status == luciole::CreateStatus::Cancelled) {
+      const auto detail = errorDetail();
+      const auto path = m_write->path;
+      const auto bytes = m_write->bytes;
+      finishWriteFile(false, detail, path, bytes);
+    }
+    return;
+  }
+  const bool created =
+      snapshot.status == luciole::CreateStatus::Succeeded || snapshot.status == luciole::CreateStatus::Partial;
+  const auto detail = snapshot.status == luciole::CreateStatus::Partial ? errorDetail() : std::string{};
+  const auto path = m_write->path;
+  const auto bytes = m_write->bytes;
+  finishWriteFile(created, created ? detail : errorDetail(), path, bytes);
+}
+
+void AiController::finishWriteFile(bool ok, const std::string& detail, const std::string& path, std::size_t bytes) {
+  m_write.reset();
+  m_writeDirty = false;
+  if (m_dialog == nullptr) {
+    return;
+  }
+  if (ok) {
+    m_dialog->addToolMessage(i18n::tr("ai.chat.tool.write-ok", "path", path, "bytes", static_cast<long>(bytes)));
+    std::string status = detail.empty() ? "状态：已纳入原生 Undo 栈（Ctrl+Z 可撤销）"
+                                        : "状态：文件已创建，但清理临时目录失败：" + detail;
+    appendBatchResult("写入文件：" + path + "\n" + status + "\n字节数：" + std::to_string(bytes));
+    m_page.browser().refresh();
+  } else {
+    m_dialog->addToolMessage(i18n::tr("ai.chat.tool.write-failed", "path", path, "detail", detail), true);
+    appendBatchResult("写入文件失败：" + path + "\n原因：" + detail);
+    m_queueIndex = m_queue.size();
+  }
+  runNextAction();
 }
 
 void AiController::startScript(const luciole::ai::AiAction& action) {
@@ -701,6 +1035,7 @@ void AiController::executeScript(const luciole::ai::AiAction& action, bool userC
   if (!config.enabled) {
     m_dialog->addToolMessage(i18n::tr("ai.error.disabled"), true);
     m_batchResults.clear();
+    m_batchAttachments.clear();
     m_queue.clear();
     m_queueIndex = 0;
     finishTurn();
@@ -717,7 +1052,7 @@ void AiController::executeScript(const luciole::ai::AiAction& action, bool userC
   m_dialog->setStatus(AiStatusLevel::Busy);
   layoutPopup();
   m_execution = luciole::ai::AiExecutor::executeAsync(
-      config, m_context.currentDirectory, action.script.language, action.script.script, userConfirmed,
+      m_context.currentDirectory, action.script.language, action.script.script, userConfirmed,
       [this, lifetime, serial](const luciole::ai::ExecutionResult& result) {
         if (lifetime.expired() || serial != m_generation || m_dialog == nullptr) {
           return;
@@ -725,9 +1060,6 @@ void AiController::executeScript(const luciole::ai::AiAction& action, bool userC
         m_execution.reset();
         m_dialog->addExecutionMessage(result);
         std::string tool = "脚本执行结果：退出码 " + std::to_string(result.exitCode);
-        if (result.timedOut) {
-          tool += "（超时）";
-        }
         if (result.cancelled) {
           tool += "（已取消）";
         }
@@ -737,7 +1069,7 @@ void AiController::executeScript(const luciole::ai::AiAction& action, bool userC
         tool += result.stderrText.empty() ? "（无输出）" : result.stderrText;
         appendBatchResult(tool);
         m_page.browser().refresh();
-        if (result.timedOut || result.cancelled || result.exitCode != 0) {
+        if (result.cancelled || result.exitCode != 0) {
           m_queueIndex = m_queue.size();
         }
         runNextAction();

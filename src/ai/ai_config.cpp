@@ -74,14 +74,6 @@ namespace luciole::ai {
       }
     }
 
-    void readInt(const toml::table& table, std::string_view key, int& target, int minimum, int maximum) {
-      if (const auto* node = table.get(key)) {
-        if (const auto value = node->value<std::int64_t>()) {
-          target = static_cast<int>(std::clamp<std::int64_t>(*value, minimum, maximum));
-        }
-      }
-    }
-
     std::string uniqueProfileName(std::string base, const std::vector<AiProfile>& profiles) {
       if (base.empty()) {
         base = "profile";
@@ -107,7 +99,6 @@ namespace luciole::ai {
       readString(table, "base_url", profile.baseUrl);
       readString(table, "api_key", profile.apiKey);
       readString(table, "model", profile.model);
-      readInt(table, "timeout_seconds", profile.timeoutSeconds, 1, 3600);
     }
 
   } // namespace
@@ -235,7 +226,6 @@ namespace luciole::ai {
         .baseUrl = baseUrl,
         .apiKey = apiKey,
         .model = model,
-        .timeoutSeconds = timeoutSeconds,
     }};
   }
 
@@ -246,7 +236,6 @@ namespace luciole::ai {
         .baseUrl = baseUrl,
         .apiKey = apiKey,
         .model = model,
-        .timeoutSeconds = timeoutSeconds,
     };
   }
 
@@ -275,7 +264,6 @@ namespace luciole::ai {
     baseUrl = it->baseUrl;
     apiKey = it->apiKey;
     model = it->model;
-    timeoutSeconds = it->timeoutSeconds;
     return true;
   }
 
@@ -292,7 +280,6 @@ namespace luciole::ai {
     it->baseUrl = baseUrl;
     it->apiKey = apiKey;
     it->model = model;
-    it->timeoutSeconds = timeoutSeconds;
   }
 
   void AiConfig::ensureProfiles() {
@@ -306,7 +293,6 @@ namespace luciole::ai {
             .baseUrl = baseUrl,
             .apiKey = apiKey,
             .model = model,
-            .timeoutSeconds = timeoutSeconds,
         }
     );
     activeProfile = "profile";
@@ -315,7 +301,7 @@ namespace luciole::ai {
   std::string AiConfig::addProfile() {
     ensureProfiles();
     syncActiveProfile();
-    // A copy of the active profile (address, API key, model, timeout): the new profile is selected
+    // A copy of the active profile (address, API key, model): the new profile is selected
     // immediately, so editing the fields afterwards leaves the source profile untouched.
     AiProfile copy = currentProfile();
     copy.name = uniqueProfileName("profile", profiles);
@@ -332,7 +318,6 @@ namespace luciole::ai {
         profile.baseUrl = base.baseUrl;
         profile.apiKey = base.apiKey;
         profile.model = base.model;
-        profile.timeoutSeconds = base.timeoutSeconds;
         break;
       }
     }
@@ -384,7 +369,6 @@ namespace luciole::ai {
     readString(*table, "base_url", config.baseUrl);
     readString(*table, "api_key", config.apiKey);
     readString(*table, "model", config.model);
-    readInt(*table, "timeout_seconds", config.timeoutSeconds, 1, 3600);
 
     // Older versions named the first profile "default"; normalize it to the "profile" family so every
     // profile is named uniformly. Tracks old->new names to keep `active` pointing at the same entry.
@@ -590,7 +574,6 @@ namespace luciole::ai {
         ai.insert_or_assign("api_key", config.apiKey);
       }
       ai.insert_or_assign("model", config.model);
-      ai.insert_or_assign("timeout_seconds", static_cast<std::int64_t>(config.timeoutSeconds));
     } else {
       ai.insert_or_assign("active", config.activeProfileName());
       toml::array profiles;
@@ -603,7 +586,6 @@ namespace luciole::ai {
           entry.insert_or_assign("api_key", profile.apiKey);
         }
         entry.insert_or_assign("model", profile.model);
-        entry.insert_or_assign("timeout_seconds", static_cast<std::int64_t>(profile.timeoutSeconds));
         profiles.push_back(std::move(entry));
       }
       ai.insert_or_assign("profiles", std::move(profiles));

@@ -26,6 +26,11 @@ namespace {
     TEST_CHECK(contains(prompt, "某条失败或被拒绝时停止该批剩余指令"));
     TEST_CHECK(contains(prompt, "\"type\":\"reply\""));
     TEST_CHECK(contains(prompt, "\"type\":\"read_file\""));
+    TEST_CHECK(contains(prompt, "\"type\":\"read_image\""));
+    TEST_CHECK(contains(prompt, "视觉附件"));
+    TEST_CHECK(contains(prompt, "grim"));
+    TEST_CHECK(contains(prompt, "import -window root"));
+    TEST_CHECK(contains(prompt, "截图"));
     TEST_CHECK(contains(prompt, "\"type\":\"list_directory\""));
     TEST_CHECK(contains(prompt, "\"type\":\"write_file\""));
     TEST_CHECK(contains(prompt, "\"type\":\"delete_file\""));
@@ -49,6 +54,8 @@ namespace {
     TEST_CHECK(contains(prompt, "- a.jpg"));
     TEST_CHECK(contains(prompt, "- b.png"));
     TEST_CHECK(contains(prompt, "[工具结果]"));
+    TEST_CHECK(contains(prompt, "请先回答新问题，然后继续完成之前未完成的任务"));
+    TEST_CHECK(contains(prompt, "不得主动中断、放弃或忽略用户已经交代的任务"));
   }
 
   void testSystemPromptDefaults() {

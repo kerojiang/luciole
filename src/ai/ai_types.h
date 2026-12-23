@@ -15,7 +15,6 @@ namespace luciole::ai {
     std::string baseUrl = "http://127.0.0.1:11434/v1";
     std::string apiKey;
     std::string model;
-    int timeoutSeconds = 60;
 
     bool operator==(const AiProfile&) const = default;
   };
@@ -29,8 +28,6 @@ namespace luciole::ai {
     std::string baseUrl = "http://127.0.0.1:11434/v1";
     std::string apiKey;
     std::string model;
-
-    int timeoutSeconds = 60;
 
     std::vector<AiProfile> profiles;
     // Name of the selected profile in `profiles`; empty in legacy single-profile mode.
@@ -127,7 +124,6 @@ namespace luciole::ai {
     int exitCode = -1;
     std::string stdoutText;
     std::string stderrText;
-    bool timedOut = false;
     bool cancelled = false;
   };
 

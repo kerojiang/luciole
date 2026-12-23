@@ -57,6 +57,20 @@ namespace {
     return std::max(32.0F, outerWidth - 2.0F * horizontalPadding);
   }
 
+  // Default chat avatar: a circular badge with a glyph centred inside.
+  std::unique_ptr<Flex> makeAvatar(std::string_view glyph, ColorRole fillRole, ColorRole iconRole) {
+    constexpr float kAvatarSize = 30.0F;
+    return ui::column(
+        {.align = FlexAlign::Center,
+         .justify = FlexJustify::Center,
+         .fill = colorSpecFromRole(fillRole),
+         .radius = kAvatarSize / 2.0F,
+         .width = kAvatarSize,
+         .height = kAvatarSize},
+        ui::glyph({.glyph = std::string(glyph), .glyphSize = 16.0F, .color = colorSpecFromRole(iconRole)})
+    );
+  }
+
   std::unique_ptr<SelectableLabel> makeSelectableText(
       std::string text, float fontSize, FontWeight fontWeight, ColorSpec color, float maxWidth, bool markup,
       std::function<void()> onCopied
@@ -377,6 +391,7 @@ void AiPanelDialog::buildComposer() {
                .onChange =
                    [this](const std::string& text) {
                      m_hasInputText = !trimmed(text).empty();
+                     resetHistoryNavigation();
                      updateSendEnabled();
                    },
                .onSubmit = [this](const std::string&) { submitInput(); },
@@ -387,6 +402,9 @@ void AiPanelDialog::buildComposer() {
                      // Ctrl+V (or Shift+Insert) attaches clipboard images/files when there are any;
                      // otherwise the input pastes clipboard text as usual.
                      input.setOnKeyEvent([this](std::uint32_t sym, std::uint32_t modifiers) {
+                       if (modifiers == 0 && (KeySymbol::isUp(sym) || KeySymbol::isDown(sym))) {
+                         return handleHistoryKey(sym);
+                       }
                        const bool ctrl = (modifiers & KeyMod::Ctrl) != 0;
                        const bool shift = (modifiers & KeyMod::Shift) != 0;
                        const bool alt = (modifiers & KeyMod::Alt) != 0;
@@ -454,15 +472,68 @@ void AiPanelDialog::submitInput() {
   refreshAttachments();
   m_input->setValue({});
   m_hasInputText = false;
+  resetHistoryNavigation();
+  if (!text.empty()) {
+    m_sentHistory.push_back(text);
+  }
   updateSendEnabled();
   m_onSend(text, attachments);
 }
 
+void AiPanelDialog::resetHistoryNavigation() {
+  m_historyIndex.reset();
+  m_historyDraft.clear();
+}
+
+void AiPanelDialog::applyHistoryText(std::string_view text) {
+  if (m_input == nullptr) {
+    return;
+  }
+  m_input->setValue(text);
+  m_hasInputText = !trimmed(text).empty();
+  updateSendEnabled();
+}
+
+bool AiPanelDialog::handleHistoryKey(std::uint32_t sym) {
+  if (m_input == nullptr) {
+    return false;
+  }
+  if (KeySymbol::isUp(sym)) {
+    if (!m_sentHistory.empty()) {
+      if (!m_historyIndex.has_value()) {
+        m_historyDraft = m_input->value();
+        m_historyIndex = m_sentHistory.size() - 1;
+      } else if (*m_historyIndex > 0) {
+        --*m_historyIndex;
+      }
+      applyHistoryText(m_sentHistory[*m_historyIndex]);
+    }
+    return true;
+  }
+  if (KeySymbol::isDown(sym)) {
+    if (!m_historyIndex.has_value()) {
+      return true;
+    }
+    if (*m_historyIndex + 1 < m_sentHistory.size()) {
+      ++*m_historyIndex;
+      applyHistoryText(m_sentHistory[*m_historyIndex]);
+    } else {
+      const std::string draft = std::move(m_historyDraft);
+      resetHistoryNavigation();
+      applyHistoryText(draft);
+    }
+    return true;
+  }
+  return false;
+}
+
 void AiPanelDialog::updateSendEnabled() {
+  const bool canSend = m_configEnabled && (m_hasInputText || !m_pendingAttachments.empty());
   if (m_send != nullptr) {
-    m_send->setVisible(!m_busy);
-    m_send->setParticipatesInLayout(!m_busy);
-    m_send->setEnabled(m_configEnabled && !m_busy && (m_hasInputText || !m_pendingAttachments.empty()));
+    const bool visible = !m_busy || canSend;
+    m_send->setVisible(visible);
+    m_send->setParticipatesInLayout(visible);
+    m_send->setEnabled(canSend);
   }
   if (m_stop != nullptr) {
     m_stop->setVisible(m_busy);
@@ -578,7 +649,7 @@ void AiPanelDialog::submitFilePath() {
   }
 }
 
-Flex* AiPanelDialog::addBubbleRow(FlexJustify justify, ColorSpec fill, float maxWidth, float padding) {
+Flex* AiPanelDialog::addBubbleRow(FlexJustify justify, bool assistant, ColorSpec fill, float maxWidth, float padding) {
   Flex* bubble = nullptr;
   auto bubbleNode = ui::column(
       {.out = &bubble,
@@ -589,7 +660,14 @@ Flex* AiPanelDialog::addBubbleRow(FlexJustify justify, ColorSpec fill, float max
        .styleRadius = Style::radiusMd,
        .maxWidth = maxWidth}
   );
-  auto row = ui::row({.align = FlexAlign::Center, .justify = justify, .gap = Style::spaceSm}, std::move(bubbleNode));
+  auto row = ui::row({.align = FlexAlign::Start, .justify = justify, .gap = Style::spaceSm});
+  if (assistant) {
+    row->addChild(makeAvatar("robot", ColorRole::SecondaryContainer, ColorRole::OnSecondaryContainer));
+  }
+  row->addChild(std::move(bubbleNode));
+  if (!assistant) {
+    row->addChild(makeAvatar("user", ColorRole::Primary, ColorRole::OnPrimary));
+  }
   m_messages->addChild(std::move(row));
   return bubble;
 }
@@ -629,7 +707,8 @@ void AiPanelDialog::setContext(const std::string& directory, const std::vector<s
 }
 
 void AiPanelDialog::addUserMessage(const std::string& text, const std::vector<luciole::ai::AiAttachment>& attachments) {
-  auto* bubble = addBubbleRow(FlexJustify::End, colorSpecFromRole(ColorRole::PrimaryContainer), 600.0F, Style::spaceSm);
+  auto* bubble =
+      addBubbleRow(FlexJustify::End, false, colorSpecFromRole(ColorRole::PrimaryContainer), 600.0F, Style::spaceSm);
   const float contentWidth = innerWidth(600.0F);
   if (!trimmed(text).empty()) {
     bubble->addChild(makeSelectableText(
@@ -659,8 +738,9 @@ void AiPanelDialog::addUserMessage(const std::string& text, const std::vector<lu
 }
 
 void AiPanelDialog::addAssistantMessage(const std::string& text) {
-  auto* bubble =
-      addBubbleRow(FlexJustify::Start, colorSpecFromRole(ColorRole::SurfaceContainerHigh), 640.0F, Style::spaceSm);
+  auto* bubble = addBubbleRow(
+      FlexJustify::Start, true, colorSpecFromRole(ColorRole::SurfaceContainerHigh), 640.0F, Style::spaceSm
+  );
   addMarkdownBlocks(bubble, text, innerWidth(640.0F), [this] { notifyCopied(); });
   layoutChanged();
 }
@@ -683,8 +763,9 @@ void AiPanelDialog::addToolMessage(const std::string& text, bool error) {
 }
 
 void AiPanelDialog::addScriptMessage(const luciole::ai::AiScriptResult& script, bool copied) {
-  auto* bubble =
-      addBubbleRow(FlexJustify::Start, colorSpecFromRole(ColorRole::SurfaceContainerHigh), 680.0F, Style::spaceSm);
+  auto* bubble = addBubbleRow(
+      FlexJustify::Start, true, colorSpecFromRole(ColorRole::SurfaceContainerHigh), 680.0F, Style::spaceSm
+  );
   const auto captionColor = colorSpecFromRole(ColorRole::OnSurfaceVariant);
   const float contentWidth = innerWidth(680.0F);
   const std::string meta = i18n::tr("ai.chat.script-meta", "language", script.language);
@@ -715,16 +796,13 @@ void AiPanelDialog::addScriptMessage(const luciole::ai::AiScriptResult& script, 
 }
 
 void AiPanelDialog::addExecutionMessage(const luciole::ai::ExecutionResult& result) {
-  auto* bubble =
-      addBubbleRow(FlexJustify::Start, colorSpecFromRole(ColorRole::SurfaceContainerHigh), 680.0F, Style::spaceSm);
+  auto* bubble = addBubbleRow(
+      FlexJustify::Start, true, colorSpecFromRole(ColorRole::SurfaceContainerHigh), 680.0F, Style::spaceSm
+  );
   const auto captionColor = colorSpecFromRole(ColorRole::OnSurfaceVariant);
   std::string title = i18n::tr("ai.chat.exec-title");
   title += " · ";
   title += i18n::tr("ai.chat.exit-code", "code", result.exitCode);
-  if (result.timedOut) {
-    title += ' ';
-    title += i18n::tr("ai.chat.timed-out");
-  }
   if (result.cancelled) {
     title += ' ';
     title += i18n::tr("ai.chat.cancelled");
@@ -945,6 +1023,7 @@ void AiPanelDialog::setInstruction(std::string_view text, bool selectAll) {
   if (m_input == nullptr) {
     return;
   }
+  resetHistoryNavigation();
   m_input->setValue(text);
   m_hasInputText = !trimmed(text).empty();
   if (selectAll) {

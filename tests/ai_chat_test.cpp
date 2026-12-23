@@ -54,6 +54,30 @@ namespace {
     TEST_CHECK((*read)[0].kind == AiActionKind::ReadFile);
     TEST_CHECK((*read)[0].path == "a.txt");
 
+    const auto readImage = parseAiActions(R"J({"type":"read_image","path":"photo.png"})J");
+    TEST_CHECK(readImage.has_value() && readImage->size() == 1);
+    TEST_CHECK((*readImage)[0].kind == AiActionKind::ReadImage);
+    TEST_CHECK((*readImage)[0].path == "photo.png");
+
+    const auto viewImage = parseAiActions(R"J({"type":"view_image","path":" /tmp/a.jpg "})J");
+    TEST_CHECK(viewImage.has_value() && viewImage->size() == 1);
+    TEST_CHECK((*viewImage)[0].kind == AiActionKind::ReadImage);
+    TEST_CHECK((*viewImage)[0].path == "/tmp/a.jpg");
+
+    const auto missingImage = parseAiActions(R"J({"type":"read_image"})J");
+    TEST_CHECK(!missingImage.has_value());
+
+    const auto blankImage = parseAiActions(R"J({"type":"read_image","path":"  "})J");
+    TEST_CHECK(!blankImage.has_value());
+
+    const auto imageBatch = parseAiActions(
+        R"J([{"type":"run_script","language":"bash","script":"grim shot.png"},{"type":"read_image","path":"shot.png"}])J"
+    );
+    TEST_CHECK(imageBatch.has_value() && imageBatch->size() == 2);
+    TEST_CHECK((*imageBatch)[0].kind == AiActionKind::RunScript);
+    TEST_CHECK((*imageBatch)[1].kind == AiActionKind::ReadImage);
+    TEST_CHECK((*imageBatch)[1].path == "shot.png");
+
     const auto write = parseAiActions(R"J({"type":"write_file","path":"b.txt","content":"data"})J");
     TEST_CHECK(write.has_value() && write->size() == 1);
     TEST_CHECK((*write)[0].kind == AiActionKind::WriteFile);

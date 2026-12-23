@@ -66,7 +66,7 @@ To understand the values and philosophy guiding the project, read our [ethos](ht
 - **Places:** an adaptive sidebar with shared bookmarks, mounted drives, LUKS unlock prompts and optional folder trees
 - **Network locations:** SFTP, SMB, FTP/FTPS, WebDAV and NFS folders as ordinary folders, including SMB server share listing, automatic discovery (WS-Discovery, DNS-SD and local subnet probing on standard ports) and server-side rename, copy and move
 - **Folder sharing:** share local folders over SMB through Samba usershares, with comment, writable and guest options
-- **AI assistant:** an optional, self-drawn panel for OpenAI-compatible endpoints, with Markdown replies, folder and selection context, file listing/reading/writing, and Bash or Python script generation with dry run, explicit confirmation and a configurable forbidden-command list
+- **AI assistant:** an optional, self-drawn panel for OpenAI-compatible endpoints, with Markdown replies, folder and selection context, file listing, text and image reading/writing, and Bash or Python script generation with dry run, explicit confirmation and a configurable forbidden-command list
 - **File picker:** a [portal backend](docs/user/file-picker.md) that provides Luciole's Open and Save dialogs to other applications
 - **Desktop integration:** SFTP, SMB, FTP/FTPS, WebDAV and NFS locations, Open With, terminal actions and [custom scripts](docs/user/scripts.md)
 - **Configuration:** built-in settings (including the AI assistant), live-reloaded TOML, icon themes and configurable colors
@@ -78,11 +78,11 @@ Luciole plus is based on upstream Luciole 1.3.0 (including the #542 extraction-c
 - **AI assistant**
   - New optional panel, opened from the toolbar AI button or the **AI Assistant** context-menu entry, drawn with Luciole's own C++ UI toolkit (no GTK or Qt dependency).
   - Uses OpenAI-compatible `/chat/completions` endpoints (for example OpenAI, OpenRouter or Ollama) and is configured in **Settings → AI** or the `[ai]` / `[ai.safety]` tables of `config.toml`; the API key is stored in `config.toml` and environment variables are not used.
-  - Works in local folders and uses the current folder and selection as context. The model can list, read and write files, and can propose Bash or Python scripts as a dry run or an execution request. Dry runs make no changes; execution requests wait for explicit **Run**/**Cancel** confirmation when **Require confirmation** is on. Every script passes the static safety check before it runs.
+  - Works in local folders and uses the current folder and selection as context. The model can list files, read text and images, write files, and propose Bash or Python scripts as a dry run or an execution request. `read_image` adds a PNG/JPEG/WebP/GIF image from the current folder to the context as a vision attachment; combined with a screenshot tool run through `run_script` (for example `grim` on Wayland or `import` on X11) the model can see the current desktop and keep acting on what it sees. Dry runs make no changes; execution requests wait for explicit **Run**/**Cancel** confirmation when **Require confirmation** is on. Every script passes the static safety check before it runs.
   - A static safety check blocks scripts containing the configured forbidden commands (defaults: `sudo`, `su`, `rm`, `mkfs`, `dd`, `shutdown`, `reboot`); commands not listed are allowed. Scripts that delete, move, copy, write or change permissions are flagged with warnings.
   - Replies are rendered as Markdown: headings, paragraphs, lists, quotes, fenced code blocks, tables, horizontal rules, bold, italic, strikethrough, inline code and links; long replies wrap and scroll instead of being clipped.
   - The input-method candidate window follows the caret in the AI panel.
-  - A running reply can be interrupted at any time with the Stop button (shown in place of Send while busy); the input stays active, and pressing Enter or sending a new message cancels the current turn and starts the new one.
+  - A running turn can be interrupted at any time with the Stop button; only pressing Stop or cancelling a confirmation abandons an unfinished task. The input stays active: sending a new message never waits for the previous turn to finish—while the model is generating it is merged immediately and answered together, and while a script, file write or confirmation is in progress the new question is answered on the side while the original task keeps running and resumes automatically afterwards so it is completed unless you stop it (while busy, typing shows both Send and Stop).
 - **Context menu**
   - Replaced the AI submenu with a direct **AI Assistant** entry that opens the panel.
   - Added **Share This Folder** for local folders when Samba usershare tooling is available.
@@ -125,7 +125,7 @@ It installs the binary, both desktop entries, translations, fonts and icons, set
 
 ## Configuration
 
-Open Settings with Ctrl+, or from the main menu; changes apply immediately. **Settings → AI** configures the AI assistant (enabled, provider, API base URL, API key, model, request timeout, confirmation and forbidden commands). For manual configuration, use `~/.config/luciole/config.toml`. The [configuration guide](docs/user/configuration.md) covers every preference.
+Open Settings with Ctrl+, or from the main menu; changes apply immediately. **Settings → AI** configures the AI assistant (enabled, provider, API base URL, API key, model, confirmation and forbidden commands). For manual configuration, use `~/.config/luciole/config.toml`. The [configuration guide](docs/user/configuration.md) covers every preference.
 
 ## Contributing
 

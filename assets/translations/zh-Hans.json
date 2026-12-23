@@ -283,7 +283,6 @@
       "network": "网络错误：{detail}",
       "not-local": "AI 助手只能在本地文件夹中使用。",
       "response-too-large": "模型响应超过 8 MiB 上限。",
-      "timeout": "模型请求超时。",
       "unsupported-provider": "不支持的 AI 提供方：{provider}",
       "missing-path": "模型回复缺少 path。",
       "missing-content": "模型回复缺少 content。",
@@ -294,7 +293,6 @@
       "confirmation-required": "该操作需要用户明确确认。",
       "empty-script": "模型返回中没有脚本。",
       "exec-failed": "无法启动脚本：{detail}",
-      "exec-timeout": "脚本在 {seconds} 秒后超时终止。",
       "invalid-action": "模型返回的指令格式无效。",
       "invalid-working-dir": "工作目录无效：{path}",
       "missing-script": "模型回复缺少 script。",
@@ -330,6 +328,8 @@
     },
     "chat": {
       "welcome": "可以和我对话，也可以让我读取、列出、新建或删除文件，或生成并执行脚本（会先做风险评估）；经确认的操作可用 Ctrl+Z 撤销。",
+      "merged": "已并入当前回复：模型会把新问题和上一个问题一起回答。",
+      "side-question": "正在先回答新问题；之前未完成的任务会继续进行，并在回答后自动接着完成（点停止可放弃）。",
       "backend-info": "后端：{provider} · 模型：{model}",
       "model-unset": "（未设置）",
       "elapsed-seconds": "{seconds} 秒",
@@ -347,6 +347,8 @@
       "tool": {
         "read-ok": "已读取 {path}（{bytes} 字节）",
         "read-failed": "读取失败：{path}（{detail}）",
+        "read-image-ok": "已读取图片 {path}（{bytes} 字节），已作为视觉附件加入上下文",
+        "read-image-failed": "读取图片失败：{path}（{detail}）",
         "write-ok": "已写入 {path}（{bytes} 字节）",
         "write-failed": "写入失败：{path}（{detail}）",
         "list-ok": "已列出目录 {path}（{count} 项）",
@@ -364,7 +366,6 @@
       "script-meta": "{language} 脚本",
       "exec-title": "执行结果",
       "exit-code": "退出码：{code}",
-      "timed-out": "（超时）",
       "cancelled": "（已取消）",
       "no-output": "（无输出）",
       "confirm-delete": "AI 请求删除：{path}（移入回收站，可用 Ctrl+Z 撤销）",
@@ -2052,10 +2053,6 @@
         "openai-compatible": "OpenAI 兼容"
       },
       "saved": "AI 设置已保存。",
-      "timeout": {
-        "hint": "等待模型响应的秒数（1–3600）。",
-        "label": "请求超时"
-      },
       "profiles": {
         "label": "配置",
         "hint": "先填写下方接口地址、API Key 和模型，再点 + 保存为新配置（原配置保持不变）。",

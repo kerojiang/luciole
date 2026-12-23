@@ -46,8 +46,6 @@ namespace {
     TEST_CHECK(config->baseUrl == "http://127.0.0.1:11434/v1");
     TEST_CHECK(config->apiKey.empty());
     TEST_CHECK(config->model.empty());
-    TEST_CHECK(config->timeoutSeconds == 60);
-
     const auto onlyEnabled = parseAiConfig("[ai]\nenabled = true\n");
     TEST_CHECK(onlyEnabled.has_value() && onlyEnabled->enabled);
   }
@@ -60,7 +58,6 @@ provider = "openai-compatible"
 base_url = "https://openrouter.ai/api/v1/chat/completions"
 api_key = "inline-key"
 model = "vendor/model:free"
-timeout_seconds = 120
 )");
     TEST_CHECK(config.has_value());
     TEST_CHECK(config->enabled);
@@ -68,21 +65,19 @@ timeout_seconds = 120
     TEST_CHECK(config->baseUrl == "https://openrouter.ai/api/v1/chat/completions");
     TEST_CHECK(config->apiKey == "inline-key");
     TEST_CHECK(config->model == "vendor/model:free");
-    TEST_CHECK(config->timeoutSeconds == 120);
   }
 
-  void testClampingAndFallbacks() {
+  void testLegacyTimeoutAndUnknownKeysAreIgnored() {
     const auto config = parseAiConfig(R"(
 [ai]
 timeout_seconds = 99999
 working_dir_scope = "home"
 )");
     TEST_CHECK(config.has_value());
-    TEST_CHECK(config->timeoutSeconds == 3600);
-
-    const auto low = parseAiConfig("[ai]\ntimeout_seconds = 0\n");
-    TEST_CHECK(low.has_value());
-    TEST_CHECK(low->timeoutSeconds == 1);
+    TEST_CHECK(config->model.empty());
+    const auto serialized = luciole::ai::serializeAiConfig(*config);
+    TEST_CHECK(!serialized.contains("timeout_seconds"));
+    TEST_CHECK(!serialized.contains("working_dir_scope"));
   }
 
   void testMultipleProfiles() {
@@ -101,7 +96,6 @@ name = "deepseek"
 base_url = "https://api.deepseek.com/v1"
 api_key = "sk-test"
 model = "deepseek-chat"
-timeout_seconds = 90
 )");
     TEST_CHECK(config.has_value());
     TEST_CHECK(config->profiles.size() == 2);
@@ -109,7 +103,6 @@ timeout_seconds = 90
     TEST_CHECK(config->model == "deepseek-chat");
     TEST_CHECK(config->baseUrl == "https://api.deepseek.com/v1");
     TEST_CHECK(config->apiKey == "sk-test");
-    TEST_CHECK(config->timeoutSeconds == 90);
 
     // Switching mirrors the profile into the flat fields.
     AiConfig switched = *config;
@@ -117,7 +110,6 @@ timeout_seconds = 90
     TEST_CHECK(switched.model == "qwen2.5");
     TEST_CHECK(switched.baseUrl == "http://127.0.0.1:11434/v1");
     TEST_CHECK(switched.apiKey.empty());
-    TEST_CHECK(switched.timeoutSeconds == 60);
     TEST_CHECK(!switched.selectProfile("missing"));
 
     // Round-trip through serialization keeps every profile and the selection.
@@ -220,7 +212,6 @@ model = "m2"
     TEST_CHECK(copied.model == "deepseek-chat");
     TEST_CHECK(copied.baseUrl == "https://api.deepseek.com/v1");
     TEST_CHECK(copied.apiKey == "sk-test");
-    TEST_CHECK(copied.timeoutSeconds == 90);
     TEST_CHECK(copied.profiles[1].name == "deepseek");
     TEST_CHECK(copied.profiles[1].model == "deepseek-chat");
     TEST_CHECK(copied.profiles[0].model == "qwen2.5");
@@ -311,13 +302,6 @@ model = "second"
     TEST_CHECK(emptyActive.has_value());
     TEST_CHECK(emptyActive->activeProfileName() == "a");
 
-    const auto clampLow = parseAiConfig("[ai]\ntimeout_seconds = -5\n");
-    TEST_CHECK(clampLow.has_value() && clampLow->timeoutSeconds == 1);
-    const auto clampHigh = parseAiConfig("[ai]\ntimeout_seconds = 100000\n");
-    TEST_CHECK(clampHigh.has_value() && clampHigh->timeoutSeconds == 3600);
-    const auto wrongType = parseAiConfig("[ai]\ntimeout_seconds = \"fast\"\n");
-    TEST_CHECK(wrongType.has_value() && wrongType->timeoutSeconds == 60);
-
     AiConfig config = *duplicates;
     const std::string added = config.addProfile();
     TEST_CHECK(added == "profile");
@@ -336,18 +320,8 @@ model = "second"
 
     AiConfig fallbackRemove;
     fallbackRemove.profiles = {
-        {.name = "a",
-         .provider = "openai-compatible",
-         .baseUrl = "http://a/v1",
-         .apiKey = {},
-         .model = "ma",
-         .timeoutSeconds = 60},
-        {.name = "b",
-         .provider = "openai-compatible",
-         .baseUrl = "http://b/v1",
-         .apiKey = {},
-         .model = "mb",
-         .timeoutSeconds = 60},
+        {.name = "a", .provider = "openai-compatible", .baseUrl = "http://a/v1", .apiKey = {}, .model = "ma"},
+        {.name = "b", .provider = "openai-compatible", .baseUrl = "http://b/v1", .apiKey = {}, .model = "mb"},
     };
     fallbackRemove.activeProfile = "ghost";
     TEST_CHECK(fallbackRemove.removeActiveProfile());
@@ -370,14 +344,8 @@ model = "second"
          .provider = "openai-compatible",
          .baseUrl = "https://x/v1",
          .apiKey = "a\"b\\c\nd",
-         .model = "m\\1\n",
-         .timeoutSeconds = 1},
-        {.name = "p2",
-         .provider = "openai-compatible",
-         .baseUrl = "http://y/v1",
-         .apiKey = {},
-         .model = "model-二",
-         .timeoutSeconds = 3600},
+         .model = "m\\1\n"},
+        {.name = "p2", .provider = "openai-compatible", .baseUrl = "http://y/v1", .apiKey = {}, .model = "model-二"},
     };
     special.activeProfile = "missing";
     const std::string specialText = luciole::ai::serializeAiConfig(special);
@@ -418,12 +386,9 @@ model = "second"
 
   void testValidationEdges() {
     const auto valid = [](const std::string& url, const std::string& key = "sk-ok", const std::string& model = "m") {
-      return luciole::ai::validateAiProfileForSaving({.name = "p",
-                                                      .provider = "openai-compatible",
-                                                      .baseUrl = url,
-                                                      .apiKey = key,
-                                                      .model = model,
-                                                      .timeoutSeconds = 60})
+      return luciole::ai::validateAiProfileForSaving(
+                 {.name = "p", .provider = "openai-compatible", .baseUrl = url, .apiKey = key, .model = model}
+      )
           .empty();
     };
     TEST_CHECK(valid("http://127.0.0.1:11434/v1"));
@@ -526,7 +491,6 @@ name = "profile"
 base_url = "https://old.example/v1"
 api_key = "sk-old"
 model = "old-model"
-timeout_seconds = 60
 )";
     Fixture fixture;
     fixture.write(content);
@@ -539,7 +503,6 @@ timeout_seconds = 60
     config.baseUrl = "https://api.tokenrouter.com/v1";
     config.apiKey = "sk-new";
     config.model = "deepseek/deepseek-v4.1-flash";
-    config.timeoutSeconds = 120;
     config.syncActiveProfile();
     const std::string added = config.addProfileKeepingBase(base);
     TEST_CHECK(added == "profile-2");
@@ -550,12 +513,10 @@ timeout_seconds = 60
     TEST_CHECK(config.profiles[0].baseUrl == "https://old.example/v1");
     TEST_CHECK(config.profiles[0].apiKey == "sk-old");
     TEST_CHECK(config.profiles[0].model == "old-model");
-    TEST_CHECK(config.profiles[0].timeoutSeconds == 60);
     TEST_CHECK(config.profiles[1].name == "profile-2");
     TEST_CHECK(config.profiles[1].baseUrl == "https://api.tokenrouter.com/v1");
     TEST_CHECK(config.profiles[1].apiKey == "sk-new");
     TEST_CHECK(config.profiles[1].model == "deepseek/deepseek-v4.1-flash");
-    TEST_CHECK(config.profiles[1].timeoutSeconds == 120);
     TEST_CHECK(config.model == "deepseek/deepseek-v4.1-flash");
     TEST_CHECK(config.baseUrl == "https://api.tokenrouter.com/v1");
     TEST_CHECK(config.apiKey == "sk-new");
@@ -605,12 +566,12 @@ timeout_seconds = 60
     config.baseUrl = "https://example.com/v1";
     config.apiKey = "secret\"key";
     config.model = "m1";
-    config.timeoutSeconds = 90;
 
     const auto block = luciole::ai::serializeAiConfig(config);
     TEST_CHECK(!block.contains("api_key_env"));
     TEST_CHECK(!block.contains("default_language"));
     TEST_CHECK(!block.contains("temperature"));
+    TEST_CHECK(!block.contains("timeout_seconds"));
     TEST_CHECK(!block.contains("network_access"));
     TEST_CHECK(!block.contains("allow_shell"));
     TEST_CHECK(!block.contains("allowed_commands"));
@@ -671,7 +632,7 @@ int main() {
   try {
     testDefaults();
     testFullConfig();
-    testClampingAndFallbacks();
+    testLegacyTimeoutAndUnknownKeysAreIgnored();
     testMultipleProfiles();
     testProfileEdgeCases();
     testReplaceSectionEdges();

@@ -47,7 +47,6 @@ namespace {
         .baseUrl = "https://a.example/v1",
         .apiKey = "sk-a",
         .model = "model-a",
-        .timeoutSeconds = 60,
         .profiles = {},
         .activeProfile = {},
     };
@@ -61,20 +60,17 @@ namespace {
          .provider = "openai-compatible",
          .baseUrl = "https://a.example/v1",
          .apiKey = "sk-a",
-         .model = "model-a",
-         .timeoutSeconds = 45},
+         .model = "model-a"},
         {.name = "b",
          .provider = "openai-compatible",
          .baseUrl = "https://b.example/v1",
          .apiKey = "sk-b",
-         .model = "model-b",
-         .timeoutSeconds = 60},
+         .model = "model-b"},
         {.name = "c",
          .provider = "openai-compatible",
          .baseUrl = "https://c.example/v1",
          .apiKey = "sk-c",
-         .model = "model-c",
-         .timeoutSeconds = 90},
+         .model = "model-c"},
     };
     config.activeProfile = "b";
     TEST_CHECK(config.selectProfile("b"));
@@ -365,14 +361,12 @@ namespace {
          .provider = "openai-compatible",
          .baseUrl = "https://first.example/v1",
          .apiKey = "sk-1",
-         .model = "model-1",
-         .timeoutSeconds = 30},
+         .model = "model-1"},
         {.name = "second",
          .provider = "openai-compatible",
          .baseUrl = "https://second.example/v1",
          .apiKey = "sk-2",
-         .model = "model-2",
-         .timeoutSeconds = 60},
+         .model = "model-2"},
     };
     config.activeProfile = "first";
     TEST_CHECK(config.selectProfile("first"));
