@@ -16,7 +16,6 @@
 #include <fcntl.h>
 #include <format>
 #include <mutex>
-#include <nlohmann/json.hpp>
 #include <string_view>
 #include <sys/stat.h>
 #include <thread>
@@ -26,6 +25,44 @@
 #include <utility>
 
 namespace {
+  std::string jsonQuote(std::string_view value) {
+    std::string out;
+    out.reserve(value.size() + 2);
+    out.push_back('"');
+    for (const char c : value) {
+      switch (c) {
+      case '\\':
+        out += "\\\\";
+        break;
+      case '"':
+        out += "\\\"";
+        break;
+      case '\b':
+        out += "\\b";
+        break;
+      case '\f':
+        out += "\\f";
+        break;
+      case '\n':
+        out += "\\n";
+        break;
+      case '\r':
+        out += "\\r";
+        break;
+      case '\t':
+        out += "\\t";
+        break;
+      default:
+        if (static_cast<unsigned char>(c) < 0x20) {
+          out += std::format("\\u{:04x}", static_cast<unsigned>(static_cast<unsigned char>(c)));
+        } else {
+          out.push_back(c);
+        }
+      }
+    }
+    out.push_back('"');
+    return out;
+  }
   std::string revisionText(const std::optional<luciole::ChangeRevision>& revision) {
     return revision ? revision->text() : std::string();
   }
@@ -550,12 +587,12 @@ struct luciole::ThumbnailService::State : std::enable_shared_from_this<State> {
               const auto& source = request->source;
               const auto identity = source.identity();
               loaded->loaded.image.sourceKey = "file:" + source.location().uri();
-              loaded->loaded.image.revision =
-                  nlohmann::json::array({"pixbuf-media-v1", source.etag().value_or(""),
-                                         source.modifiedSeconds.value_or(0), source.size.value_or(0),
-                                         revisionText(source.contentRevision), identity ? identity->filesystem : "",
-                                         identity ? identity->file : "", request->side, request->options.maxFileMiB})
-                      .dump();
+              loaded->loaded.image.revision = std::format(
+                  "[\"pixbuf-media-v1\",{},{},{},{},{},{},{},{}]", jsonQuote(source.etag().value_or("")),
+                  source.modifiedSeconds.value_or(0), source.size.value_or(0),
+                  jsonQuote(revisionText(source.contentRevision)), jsonQuote(identity ? identity->filesystem : ""),
+                  jsonQuote(identity ? identity->file : ""), request->side, request->options.maxFileMiB
+              );
               *item.image = std::move(loaded->loaded.image);
               const std::size_t bytes = item.image->pixels ? item.image->pixels->rgba.size() : 0;
               owner->reserved = owner->reserved - item.bytes + bytes;

@@ -274,71 +274,75 @@
       "api-key-missing": "API key is missing: set [ai] api_key for a non-local endpoint.",
       "base-url-empty": "base_url is empty.",
       "cancelled": "Cancelled.",
-      "clipboard-unavailable": "Clipboard is not available.",
-      "confirmation-required": "Execution requires explicit confirmation.",
       "disabled": "AI assistant is disabled in config.toml ([ai] enabled = true).",
       "empty-response": "The model returned an empty response.",
-      "empty-script": "The model response has no script.",
-      "exec-failed": "Could not start the script: {detail}",
-      "exec-timeout": "Script timed out after {seconds} seconds.",
       "http-status": "HTTP {status}: {detail}",
       "invalid-response": "The model reply has no message content.",
-      "invalid-working-dir": "Invalid working directory: {path}",
+      "internal": "The AI request failed with an internal error: {detail}",
       "model-empty": "model is empty.",
       "network": "Network error: {detail}",
       "not-local": "The AI assistant only works in a local folder.",
-      "parse-failed": "The model response is not valid JSON or a script code block.",
       "response-too-large": "The model response exceeded 8 MiB.",
-      "temp-file": "Could not create the temporary script: {detail}",
       "timeout": "The model request timed out.",
-      "unsupported-language": "Unsupported script language: {language}",
       "unsupported-provider": "Unsupported AI provider: {provider}",
       "missing-path": "The model reply is missing a path.",
       "missing-content": "The model reply is missing content.",
-      "unknown-action": "Unknown action: {type}"
-    },
-    "panel": {
-      "error-line": "✕ {message}"
+      "unknown-action": "Unknown action: {type}",
+      "path-outside": "Path is outside the current folder: {path}",
+      "overwrite-denied": "Overwriting an existing file is not allowed: {path}",
+      "batch-item": "Action {index} is invalid: {detail}",
+      "confirmation-required": "This action needs explicit user confirmation.",
+      "empty-script": "The model reply contains no script.",
+      "exec-failed": "Could not start the script: {detail}",
+      "exec-timeout": "The script timed out after {seconds} seconds.",
+      "invalid-action": "The action format returned by the model is invalid.",
+      "invalid-working-dir": "Invalid working directory: {path}",
+      "missing-script": "The model reply is missing script.",
+      "reply-not-alone": "A reply must be sent alone; it cannot be mixed into a batch of actions.",
+      "temp-file": "Could not create the temporary script: {detail}",
+      "too-many-actions": "The model returned too many actions in one reply (limit: {limit}).",
+      "unsupported-language": "Unsupported script language: {language}",
+      "profile-save": "Could not save the AI profile: {detail}"
     },
     "safety": {
       "error": {
+        "dangerous": "The script contains a destructive operation and was refused.",
         "forbidden": "Forbidden command: {command}",
         "unsupported-language": "Unsupported script language: {language}"
       },
       "warning": {
         "copy": "The script copies files.",
         "delete": "The script deletes files.",
-        "dry-run": "Run a dry run first and review the planned operations.",
-        "mkdir": "The script creates directories.",
+        "dynamic": "The script uses variable expansion, command substitution or wildcards, so its actual commands and paths cannot be confirmed statically.",
+        "find-actions": "The script uses find options that delete files or execute commands (-delete/-exec/etc.).",
+        "mkdir": "The script creates directories or files.",
         "move": "The script moves or renames files.",
+        "network": "The script accesses the network or remote hosts.",
+        "outside-path": "The script references a path outside the working directory: {path}",
         "permission": "The script changes permissions or ownership.",
+        "python-arbitrary": "A Python script can perform arbitrary file operations or system calls; static checks cannot confirm it is risk-free.",
         "risk-high": "The model rated this script as high risk.",
+        "risk-medium": "The model rated this script as medium risk.",
+        "sed-inplace": "The script edits files in place with sed.",
+        "unknown-command": "The script runs command '{command}', which is not on the read-only whitelist; its safety cannot be confirmed.",
         "write": "The script writes to files."
       }
     },
-    "status": {
-      "dry-run-running": "Running dry run...",
-      "running": "Running script..."
-    },
     "chat": {
-      "welcome": "Chat with me, or ask me to read or write files and dry-run scripts.",
+      "welcome": "Chat with me, or ask me to read, list, create or delete files, or to generate and run a script (risk-assessed). Confirmed actions can be undone with Ctrl+Z.",
+      "backend-info": "Backend: {provider} · Model: {model}",
+      "model-unset": "(not set)",
+      "elapsed-seconds": "{seconds}s",
       "context": "Folder: {dir} · Selected: {files}",
       "context-none": "Folder: {dir} · No selection",
       "input-placeholder": "Type a message. Enter sends, Shift+Enter adds a new line…",
       "send": "Send",
       "stop": "Stop",
-      "copied": "Copied to clipboard",
-      "script-meta": "{language} · risk: {risk}",
-      "dry-run-title": "Dry run result",
-      "exec-title": "Execution result",
-      "exit-code": "Exit code: {code}",
-      "timed-out": "(timed out)",
-      "cancelled": "(cancelled)",
-      "no-output": "(no output)",
-      "confirm-title": "AI wants to run a script:",
-      "confirm-execute": "Run",
+      "confirm-title": "AI wants to perform an operation:",
+      "confirm-execute": "Confirm",
       "status": {
-        "thinking": "AI is thinking, please wait…"
+        "thinking": "AI is thinking, please wait…",
+        "deleting": "Moving to Trash…"
       },
       "tool": {
         "read-ok": "Read {path} ({bytes} bytes)",
@@ -349,17 +353,55 @@
         "list-failed": "Could not list {path}: {detail}",
         "parse-failed": "Could not parse action: {detail}",
         "step-limit": "Step limit reached for this message. Send another message to continue.",
-        "cancelled": "Script execution cancelled.",
-        "request-failed": "Request failed: {detail}"
-      }
+        "cancelled": "Cancelled.",
+        "request-failed": "Request failed: {detail}",
+        "delete-ok": "Moved {path} to Trash",
+        "delete-failed": "Could not delete {path}: {detail}",
+        "delete-cancelled": "Deletion cancelled: {path}",
+        "script-cancelled": "Script execution cancelled."
+      },
+      "copied": "Copied to clipboard",
+      "script-meta": "{language} script",
+      "exec-title": "Execution result",
+      "exit-code": "Exit code: {code}",
+      "timed-out": "(timed out)",
+      "cancelled": "(cancelled)",
+      "no-output": "(no output)",
+      "confirm-delete": "AI wants to delete: {path} (moves to Trash, undoable with Ctrl+Z)",
+      "confirm-script": "AI wants to run this script. Review the risk points listed above before confirming.",
+      "profile-switched": "Switched to {profile}",
+      "profile-labeled": "{name} · {info}",
+      "attach-file": "Attach file",
+      "file-path-placeholder": "File path (relative to this folder or absolute)",
+      "file-add": "Add",
+      "attachment-image": "Image: {name}",
+      "attachment-file": "File: {name}",
+      "attachment-remove": "Remove attachment",
+      "attachment-clipboard-failed": "Could not read an image or files from the clipboard",
+      "attachment-only-prompt": "Please look at the attached files."
     },
     "tool": {
       "error-missing": "Path does not exist",
       "error-not-file": "Not a regular file",
       "error-not-directory": "Not a directory",
       "error-binary": "Binary file",
+      "error-encoding": "File is not valid UTF-8 text and cannot be read",
       "error-io": "I/O error",
       "truncated": "… (truncated to the first {bytes} bytes)"
+    },
+    "status": {
+      "running": "Running script…"
+    },
+    "attachment": {
+      "error": {
+        "read": "Could not read file: {path}",
+        "unsupported-image": "Unsupported image format: {name} (PNG, JPEG, WebP and GIF are supported)",
+        "unsupported": "Unsupported file type: {name} (only text files and PNG/JPEG/WebP/GIF images are supported)",
+        "too-large": "File too large: {name} ({size} bytes, limit {limit} bytes)",
+        "too-many": "Too many attachments (limit {limit})",
+        "not-found": "File not found: {path}",
+        "is-directory": "Cannot attach a folder: {path}"
+      }
     }
   },
   "app": {
@@ -1985,22 +2027,20 @@
         "placeholder": "e.g. http://127.0.0.1:11434/v1"
       },
       "card": {
-        "connection": "Connection",
-        "safety": "Safety"
+        "connection": "Connection"
       },
       "enabled": {
         "hint": "When off, AI menu entries and the toolbar AI mode are hidden.",
         "label": "Enable AI assistant"
       },
       "error": {
+        "save": "Could not save AI settings: {detail}",
         "base-url": "The API base URL cannot be empty.",
+        "base-url-format": "The API base URL is invalid: it must start with http:// or https://.",
+        "api-key": "The API key cannot be empty.",
+        "api-key-format": "The API key cannot contain spaces or control characters.",
         "model": "The model name cannot be empty.",
-        "save": "Could not save AI settings: {detail}"
-      },
-      "forbidden-commands": {
-        "hint": "Comma-separated command names. Scripts containing these commands are blocked and reported to the user; commands not listed are allowed.",
-        "label": "Forbidden commands",
-        "placeholder": "sudo, su, rm, mkfs, dd"
+        "model-format": "The model name cannot contain spaces or control characters."
       },
       "model": {
         "hint": "Model name sent to the endpoint.",
@@ -2012,14 +2052,16 @@
         "label": "Provider",
         "openai-compatible": "OpenAI compatible"
       },
-      "require-confirmation": {
-        "hint": "Execution stays locked until a dry run succeeds and you confirm it.",
-        "label": "Require confirmation"
-      },
       "saved": "AI settings saved.",
       "timeout": {
         "hint": "Seconds to wait for the model response (1-3600).",
         "label": "Request timeout"
+      },
+      "profiles": {
+        "label": "Profile",
+        "hint": "Fill in the base URL, API key and model below, then click + to save them as a new profile (the previous profile stays unchanged).",
+        "add": "Add profile",
+        "remove": "Remove current profile"
       }
     },
     "browse-archives": {
@@ -2548,7 +2590,8 @@
       "up": "Up",
       "validate": "Validate",
       "zoom-in": "Zoom In",
-      "zoom-out": "Zoom Out"
+      "zoom-out": "Zoom Out",
+      "open-ai": "Open AI assistant"
     },
     "dialog": {
       "title": "Keyboard Shortcuts"
@@ -2594,7 +2637,8 @@
       "return-to-list": "Return to the file list",
       "search-files": "Search files",
       "split-switch-pane": "Toggle split / switch pane",
-      "toggle-item": "Select or unselect the item under the cursor"
+      "toggle-item": "Select or unselect the item under the cursor",
+      "open-ai": "Open AI assistant"
     },
     "section": {
       "commands": "Commands",

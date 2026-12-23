@@ -3,8 +3,10 @@
 #include "fs/gio_interop.h"
 
 #include <chrono>
-#include <curl/curl.h>
 #include <memory>
+
+#if LUCIOLE_WITH_NETWORK_DISCOVERY
+#include <curl/curl.h>
 
 namespace {
   constexpr std::size_t kHeaderLimit = 65536;
@@ -131,3 +133,10 @@ std::string luciole::wsd::metadata(
   }
   return metadataName(response.body);
 }
+#else
+std::string luciole::wsd::metadata(
+    const MetadataTarget& /*target*/, const std::string& /*endpoint*/, bool /*modern*/, const CancelToken& /*token*/
+) {
+  return {};
+}
+#endif

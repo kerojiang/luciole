@@ -548,7 +548,9 @@ namespace luciole::transfer {
               // The sources go only after the published copy is durable; flushMoves() syncs a batch at once.
               if (output) {
                 const auto current = info(destination, target);
-                if (!sameRenamedRevision(output->metadata, current, replace.has_value())) {
+                if (!sameRenamedRevision(
+                        output->metadata, current, replace.has_value(), renameUpdatesDirectoryTimes(destination)
+                    )) {
                   throwFileError(FileErrorKind::Changed, i18n::tr("transfer.staging.destination-changed"));
                 }
                 output->metadata = current;

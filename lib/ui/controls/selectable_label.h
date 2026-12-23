@@ -3,6 +3,7 @@
 #include "render/scene/input_area.h"
 #include "ui/controls/label.h"
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -18,6 +19,12 @@ public:
   void clearSelection();
   std::string_view selectedText() const;
   bool selectionKey(std::uint32_t sym, std::uint32_t modifiers);
+  // When enabled, finishing a selection (pointer release or Ctrl+A) copies it to the clipboard.
+  void setAutoCopyOnSelect(bool enabled) noexcept { m_autoCopyOnSelect = enabled; }
+  // Invoked after a copy succeeded (auto copy, Ctrl+A or Ctrl+C).
+  void setOnCopied(std::function<void()> callback) { m_onCopied = std::move(callback); }
+  // Copies selectedText() to the clipboard and notifies onCopied(); returns false when nothing is selected.
+  bool copySelection();
 
 private:
   struct ShapeKey {
@@ -44,5 +51,7 @@ private:
   std::optional<ShapeKey> m_key;
   std::size_t m_anchor = 0;
   std::size_t m_caret = 0;
+  bool m_autoCopyOnSelect = false;
+  std::function<void()> m_onCopied;
   Signal<>::ScopedConnection m_paletteConn;
 };

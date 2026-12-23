@@ -9,10 +9,13 @@
 #include <charconv>
 #include <format>
 #include <gdk-pixbuf/gdk-pixbuf.h>
+#if LUCIOLE_WITH_THUMBNAIL_METADATA
 #include <nlohmann/json.hpp>
+#endif
 #include <sys/stat.h>
 #include <unistd.h>
 
+#if LUCIOLE_WITH_THUMBNAIL_METADATA
 namespace {
   luciole::MetadataFields imageInfo(std::span<const std::uint8_t> bytes, std::string_view mime) {
     int width = 0, height = 0;
@@ -133,3 +136,6 @@ int luciole::runPreviewMetadataWorker(std::span<const std::string_view> args) {
     return 1;
   }
 }
+#else
+int luciole::runPreviewMetadataWorker(std::span<const std::string_view> /*args*/) { return 0; }
+#endif

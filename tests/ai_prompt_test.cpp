@@ -13,42 +13,38 @@ namespace {
 
   void testSystemPrompt() {
     AiConfig config;
-    config.forbiddenCommands = {"sudo", "shutdown"};
     AiRequestContext context;
     context.currentDirectory = "/home/user/Pictures";
     context.selectedFiles = {"a.jpg", "b.png"};
     const std::string prompt = buildAiSystemPrompt(config, context);
     TEST_CHECK(contains(prompt, "Luciole"));
     TEST_CHECK(contains(prompt, "AI 助手"));
-    TEST_CHECK(contains(prompt, "严格"));
+    TEST_CHECK(contains(prompt, "JSON 数组"));
+    TEST_CHECK(contains(prompt, "最多 16 条指令"));
+    TEST_CHECK(contains(prompt, "按顺序"));
+    TEST_CHECK(contains(prompt, "数组中不能包含 reply"));
+    TEST_CHECK(contains(prompt, "某条失败或被拒绝时停止该批剩余指令"));
     TEST_CHECK(contains(prompt, "\"type\":\"reply\""));
     TEST_CHECK(contains(prompt, "\"type\":\"read_file\""));
-    TEST_CHECK(contains(prompt, "\"type\":\"write_file\""));
     TEST_CHECK(contains(prompt, "\"type\":\"list_directory\""));
-    TEST_CHECK(contains(prompt, "\"type\":\"script\""));
-    TEST_CHECK(contains(prompt, "\"dry_run\""));
-    TEST_CHECK(contains(prompt, "\"risk_level\""));
-    TEST_CHECK(contains(prompt, "low"));
-    TEST_CHECK(contains(prompt, "medium"));
-    TEST_CHECK(contains(prompt, "high"));
-    TEST_CHECK(contains(prompt, "sudo, shutdown"));
-    TEST_CHECK(contains(prompt, "禁止使用以下命令"));
+    TEST_CHECK(contains(prompt, "\"type\":\"write_file\""));
+    TEST_CHECK(contains(prompt, "\"type\":\"delete_file\""));
+    TEST_CHECK(contains(prompt, "\"type\":\"run_script\""));
     TEST_CHECK(contains(prompt, "\"language\":\"bash\""));
-    TEST_CHECK(contains(prompt, "\"language\":\"python\""));
-    TEST_CHECK(contains(prompt, "根据任务自行选择合适的脚本语言"));
-    TEST_CHECK(contains(prompt, "#!/usr/bin/env bash"));
-    TEST_CHECK(contains(prompt, "set -euo pipefail"));
-    TEST_CHECK(contains(prompt, "不要使用 sudo"));
-    TEST_CHECK(contains(prompt, "可直接使用 subprocess"));
-    TEST_CHECK(contains(prompt, "未列出的命令均允许"));
-    TEST_CHECK(!contains(prompt, "不要调用 subprocess"));
-    TEST_CHECK(contains(prompt, "可以访问当前工作目录之外的路径"));
-    TEST_CHECK(!contains(prompt, "不要使用 ../"));
-    TEST_CHECK(!contains(prompt, "限制在当前工作目录内"));
-    TEST_CHECK(!contains(prompt, "默认脚本语言"));
-    TEST_CHECK(!contains(prompt, "不得访问网络"));
-    TEST_CHECK(!contains(prompt, "禁止执行 shell 脚本"));
-    TEST_CHECK(!contains(prompt, "允许的命令白名单"));
+    TEST_CHECK(contains(prompt, "bash 或 python"));
+    TEST_CHECK(contains(prompt, "移入回收站"));
+    TEST_CHECK(contains(prompt, "用户确认"));
+    TEST_CHECK(contains(prompt, "风险点"));
+    TEST_CHECK(contains(prompt, "无风险的只读脚本直接执行"));
+    TEST_CHECK(contains(prompt, "提权或破坏系统的脚本会被直接拒绝"));
+    TEST_CHECK(contains(prompt, "sudo"));
+    TEST_CHECK(contains(prompt, "仅当目标不存在时"));
+    TEST_CHECK(contains(prompt, "Ctrl+Z"));
+    TEST_CHECK(contains(prompt, "路径必须位于当前工作目录内"));
+    TEST_CHECK(contains(prompt, "禁止使用绝对路径、../"));
+    TEST_CHECK(contains(prompt, "\"risk\":\"low|medium|high\""));
+    TEST_CHECK(!contains(prompt, "\"type\":\"script\""));
+    TEST_CHECK(!contains(prompt, "试运行"));
     TEST_CHECK(contains(prompt, "/home/user/Pictures"));
     TEST_CHECK(contains(prompt, "- a.jpg"));
     TEST_CHECK(contains(prompt, "- b.png"));
@@ -61,9 +57,7 @@ namespace {
     context.currentDirectory = "/tmp";
     const std::string prompt = buildAiSystemPrompt(config, context);
     TEST_CHECK(contains(prompt, "（无）"));
-    for (const auto& command : AiConfig::defaultForbiddenCommands()) {
-      TEST_CHECK(contains(prompt, command));
-    }
+    TEST_CHECK(contains(prompt, "/tmp"));
   }
 } // namespace
 

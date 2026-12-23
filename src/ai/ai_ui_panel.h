@@ -17,11 +17,12 @@ namespace luciole::ai {
   public:
     virtual ~AiPanelView() = default;
     virtual void setContext(const std::string& directory, const std::vector<std::string>& selectedFiles) = 0;
-    virtual void addUserMessage(const std::string& text) = 0;
+    // `attachments` are the files/images the user attached to this message.
+    virtual void addUserMessage(const std::string& text, const std::vector<AiAttachment>& attachments = {}) = 0;
     virtual void addAssistantMessage(const std::string& text) = 0;
     virtual void addToolMessage(const std::string& text, bool error = false) = 0;
     virtual void addScriptMessage(const AiScriptResult& script, bool copied) = 0;
-    virtual void addExecutionMessage(bool dryRun, const ExecutionResult& result) = 0;
+    virtual void addExecutionMessage(const ExecutionResult& result) = 0;
     virtual void setStatus(AiStatusLevel level) = 0;
     // hint is an optional status line shown next to the waiting indicator while busy.
     virtual void setBusy(bool busy, std::string_view hint = {}) = 0;

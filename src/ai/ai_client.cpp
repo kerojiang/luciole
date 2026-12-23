@@ -120,8 +120,23 @@ namespace luciole::ai {
         const auto& first = (*choices)[0];
         if (first.is_object()) {
           if (const auto message = first.find("message"); message != first.end() && message->is_object()) {
-            if (const auto content = message->find("content"); content != message->end() && content->is_string()) {
-              return content->get<std::string>();
+            if (const auto content = message->find("content"); content != message->end()) {
+              if (content->is_string()) {
+                return content->get<std::string>();
+              }
+              if (content->is_array()) {
+                std::string text;
+                for (const auto& part : *content) {
+                  if (part.is_object()) {
+                    if (const auto value = part.find("text"); value != part.end() && value->is_string()) {
+                      text += value->get<std::string>();
+                    }
+                  } else if (part.is_string()) {
+                    text += part.get<std::string>();
+                  }
+                }
+                return text;
+              }
             }
           }
           if (const auto text = first.find("text"); text != first.end() && text->is_string()) {
@@ -161,21 +176,10 @@ namespace luciole::ai {
         return std::unexpected(i18n::tr("ai.error.network", "detail", curl_easy_strerror(curlInit)));
       }
 
-      Json payload;
-      payload["model"] = config.model;
-      payload["stream"] = false;
-      Json wire = Json::array();
-      if (!systemPrompt.empty()) {
-        wire.push_back({{"role", "system"}, {"content", systemPrompt}});
-      }
-      for (const auto& message : messages) {
-        wire.push_back({{"role", message.role}, {"content", message.content}});
-      }
-      payload["messages"] = std::move(wire);
-      const std::string body = payload.dump();
+      const std::string body = buildAiChatRequestBody(config, systemPrompt, messages);
 
       const std::string url = endpoint(config);
-      const std::string key = config.apiKey;
+      const std::string key = trim(config.apiKey);
       curl_slist* rawHeaders = nullptr;
       rawHeaders = curl_slist_append(rawHeaders, "Content-Type: application/json"); // check-i18n:ignore-line
       rawHeaders = curl_slist_append(rawHeaders, "Expect:");                        // check-i18n:ignore-line
@@ -247,7 +251,64 @@ namespace luciole::ai {
         delete static_cast<std::function<void()>*>(data);
       });
     }
+
+    std::string buildWireText(const AiMessage& message) {
+      std::string text = message.content;
+      for (const auto& attachment : message.attachments) {
+        if (attachment.kind != AiAttachmentKind::Text) {
+          continue;
+        }
+        if (!text.empty()) {
+          text += "\n\n";
+        }
+        text += "[附件: ";
+        text += attachment.name;
+        text += "]\n";
+        text += attachment.data;
+      }
+      return text;
+    }
   } // namespace
+
+  std::string buildAiChatRequestBody(
+      const AiConfig& config, const std::string& systemPrompt, const std::vector<AiMessage>& messages
+  ) {
+    Json payload;
+    payload["model"] = trim(config.model);
+    payload["stream"] = false;
+    Json wire = Json::array();
+    if (!systemPrompt.empty()) {
+      wire.push_back({{"role", "system"}, {"content", systemPrompt}});
+    }
+    for (const auto& message : messages) {
+      const std::string text = buildWireText(message);
+      const bool hasImages = std::ranges::any_of(message.attachments, [](const AiAttachment& attachment) {
+        return attachment.kind == AiAttachmentKind::Image;
+      });
+      if (!hasImages) {
+        wire.push_back({{"role", message.role}, {"content", text}});
+        continue;
+      }
+      Json parts = Json::array();
+      if (!text.empty()) {
+        parts.push_back({{"type", "text"}, {"text", text}});
+      }
+      for (const auto& attachment : message.attachments) {
+        if (attachment.kind != AiAttachmentKind::Image) {
+          continue;
+        }
+        parts.push_back(
+            {{"type", "image_url"},
+             {"image_url", {{"url", "data:" + attachment.mimeType + ";base64," + attachment.data}}}}
+        );
+      }
+      wire.push_back({{"role", message.role}, {"content", std::move(parts)}});
+    }
+    payload["messages"] = std::move(wire);
+    // Tool results can carry bytes that are not valid UTF-8 (script output, legacy encodings);
+    // replace instead of throwing so a bad byte never aborts the request thread.
+    return payload.dump(-1, ' ', false, nlohmann::json::error_handler_t::replace);
+  }
 
   std::string AiClient::validateConfig(const AiConfig& config) {
     if (config.provider != "openai-compatible") {
@@ -259,7 +320,7 @@ namespace luciole::ai {
     if (trim(config.model).empty()) {
       return i18n::tr("ai.error.model-empty");
     }
-    if (config.apiKey.empty() && !isLocalEndpoint(config.baseUrl)) {
+    if (trim(config.apiKey).empty() && !isLocalEndpoint(trim(config.baseUrl))) {
       return i18n::tr("ai.error.api-key-missing");
     }
     return {};
@@ -278,7 +339,12 @@ namespace luciole::ai {
     auto handle = std::make_shared<AiRequestHandle>();
     std::thread([handle, config, systemPrompt = std::move(systemPrompt), messages = std::move(messages),
                  callback = std::move(callback)] mutable {
-      auto result = requestSync(config, systemPrompt, messages, handle);
+      std::expected<std::string, std::string> result;
+      try {
+        result = requestSync(config, systemPrompt, messages, handle);
+      } catch (const std::exception& error) {
+        result = std::unexpected(i18n::tr("ai.error.internal", "detail", error.what()));
+      }
       if (callback) {
         postToMain([callback = std::move(callback), result = std::move(result)] mutable {
           callback(std::move(result));

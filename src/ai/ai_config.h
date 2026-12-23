@@ -12,6 +12,15 @@
 
 namespace luciole::ai {
 
+  // Display text of a profile ("name · 后端：OpenAI 兼容 · 模型：model") used by the panel and settings selectors.
+  // The profile name keeps copies added with the "+" button distinguishable in both dropdowns.
+  std::string profileDisplayText(const AiProfile& profile);
+
+  // Checks a profile's user-entered fields before settings are saved: address, API key and model must
+  // be filled, the address must be an http(s) URL, and key/model must not contain whitespace or control
+  // characters. Returns a localized error message, or "" when the profile is complete and well-formed.
+  std::string validateAiProfileForSaving(const AiProfile& profile);
+
   // Parses the [ai] and [ai.safety] tables. Missing fields keep their defaults; wrong types are reported.
   std::expected<AiConfig, std::string>
   parseAiConfig(std::string_view text, const std::string& sourceName = "config.toml");

@@ -37,4 +37,11 @@ namespace luciole::ai {
     static std::string validateConfig(const AiConfig& config);
   };
 
+  // Builds the OpenAI-compatible /chat/completions request body for `messages` (exposed for tests).
+  // Text-only messages keep a plain string "content"; messages with image attachments use the
+  // content-parts array (text + image_url data URLs).
+  std::string buildAiChatRequestBody(
+      const AiConfig& config, const std::string& systemPrompt, const std::vector<AiMessage>& messages
+  );
+
 } // namespace luciole::ai

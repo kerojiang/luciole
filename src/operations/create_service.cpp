@@ -223,6 +223,10 @@ bool luciole::CreateService::prepareTemplate(const Location& parent, DocumentTem
 bool luciole::CreateService::prepareImage(const Location& parent, std::string bytes) {
   return prepareTarget(parent, CreateKind::Image, std::nullopt, std::move(bytes));
 }
+
+bool luciole::CreateService::prepareText(const Location& parent, std::string bytes) {
+  return prepareTarget(parent, CreateKind::EmptyFile, std::nullopt, std::move(bytes));
+}
 bool luciole::CreateService::prepareLink(const DirectoryEntry& source) {
   if (busy()
       || !source.location().nativePath()
@@ -372,7 +376,7 @@ bool luciole::CreateService::create(std::string name) {
                     throw FileErrorException(fileError(*error));
                   }
                 };
-                if (kind == CreateKind::Image) {
+                if (kind == CreateKind::Image || (kind == CreateKind::EmptyFile && target->image.has_value())) {
                   write(target->image->data(), target->image->size());
                 } else if (kind == CreateKind::Document) {
                   auto& source = *target->source;
@@ -441,7 +445,7 @@ bool luciole::CreateService::create(std::string name) {
           source.requireCurrent();
           copyCreationData(source.file.get(), stage.item(), source.source.revision.size, token);
           source.requireCurrent();
-        } else if (kind == CreateKind::Image) {
+        } else if (kind == CreateKind::Image || (kind == CreateKind::EmptyFile && target->image.has_value())) {
           writeCreationData(*target->image, stage.item(), token);
         }
         return publish(stage, *target, name, kind, token);

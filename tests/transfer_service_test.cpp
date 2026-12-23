@@ -1818,6 +1818,8 @@ namespace {
     ++after.st_mtim.tv_nsec;
     TEST_CHECK(!luciole::sameRenamedRevision(before, after));
     TEST_CHECK(luciole::sameRenamedRevision(before, after, true));
+    // F2FS refreshes a moved folder's mtime on any parent change, without an atomic exchange.
+    TEST_CHECK(luciole::sameRenamedRevision(before, after, false, true));
     for (int mutation = 0; mutation < 6; ++mutation) {
       auto changed = after;
       switch (mutation) {
@@ -1846,6 +1848,17 @@ namespace {
     history.capture(before);
     history.renamed(before, after, true);
     history.validate(after, after);
+    luciole::HistoryRevisions refreshedHistory;
+    refreshedHistory.capture(before);
+    refreshedHistory.renamed(before, after, false, true);
+    refreshedHistory.validate(after, after);
+    bool strictRejected = false;
+    try {
+      history.renamed(before, after);
+    } catch (const luciole::FileErrorException&) {
+      strictRejected = true;
+    }
+    TEST_CHECK(strictRejected);
     auto changed = after;
     ++changed.st_mtim.tv_nsec;
     bool rejected = false;
@@ -1865,6 +1878,7 @@ namespace {
       auto modified = before;
       ++modified.st_mtim.tv_nsec;
       TEST_CHECK(!luciole::sameRenamedRevision(before, modified, true));
+      TEST_CHECK(!luciole::sameRenamedRevision(before, modified, false, true));
     }
   }
   void testReplacementSourceGuard(Pump& pump) {

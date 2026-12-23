@@ -14,10 +14,13 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <format>
+#if LUCIOLE_WITH_THUMBNAIL_METADATA
 #include <nlohmann/json.hpp>
+#endif
 #include <sys/stat.h>
 #include <unistd.h>
 
+#if LUCIOLE_WITH_THUMBNAIL_METADATA
 namespace {
   std::string stamp(const struct stat& info) {
     return std::format(
@@ -374,3 +377,10 @@ luciole::MetadataFields luciole::probePreviewMetadata(
   extra.insert(extra.end(), std::make_move_iterator(fields.begin()), std::make_move_iterator(fields.end()));
   return extra;
 }
+#else
+luciole::MetadataFields luciole::probePreviewMetadata(
+    const DirectoryEntry& /*entry*/, ThumbnailOptions /*options*/, GCancellable* /*cancel*/, TimeFormat /*timeFormat*/
+) {
+  return {};
+}
+#endif

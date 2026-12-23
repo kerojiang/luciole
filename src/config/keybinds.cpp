@@ -326,6 +326,7 @@ namespace {
       {KeybindCommand::Undo, KeybindScope::FileBrowser, "undo", "common.undo", {"Ctrl+Z"}},
       {KeybindCommand::Redo, KeybindScope::FileBrowser, "redo", "common.redo", {"Ctrl+Shift+Z"}},
       {KeybindCommand::Settings, KeybindScope::FileBrowser, "settings", "common.settings", {"Ctrl+,"}},
+      {KeybindCommand::OpenAi, KeybindScope::FileBrowser, "open_ai", "shortcuts.command.open-ai", {"Ctrl+Shift+A"}},
       {KeybindCommand::KeyboardShortcuts,
        KeybindScope::FileBrowser,
        "keyboard_shortcuts",
@@ -450,7 +451,7 @@ namespace {
   );
 
   constexpr std::size_t kControlKeybindCount = 12;
-  constexpr std::size_t kFileBrowserKeybindCount = 46;
+  constexpr std::size_t kFileBrowserKeybindCount = 47;
   constexpr std::size_t kTabsAndWindowsKeybindCount = 22;
   static_assert(kControlKeybindCount + kFileBrowserKeybindCount + kTabsAndWindowsKeybindCount == kKeybindSpecs.size());
 } // namespace

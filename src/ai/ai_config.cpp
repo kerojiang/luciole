@@ -2,11 +2,13 @@
 
 #include "config/toml_decoder.h"
 #include "fs/atomic_file.h"
+#include "i18n/i18n.h"
 
 #include <algorithm>
 #include <cctype>
 #include <filesystem>
 #include <format>
+#include <map>
 #include <optional>
 #include <sstream>
 #include <string>
@@ -80,27 +82,281 @@ namespace luciole::ai {
       }
     }
 
-    void readStringArray(const toml::table& table, std::string_view key, std::vector<std::string>& target) {
-      const auto* node = table.get(key);
-      if (node == nullptr) {
-        return;
+    std::string uniqueProfileName(std::string base, const std::vector<AiProfile>& profiles) {
+      if (base.empty()) {
+        base = "profile";
       }
-      const auto* array = node->as_array();
-      if (array == nullptr) {
-        return;
+      const auto taken = [&profiles](const std::string& candidate) {
+        return std::ranges::any_of(profiles, [&candidate](const AiProfile& profile) {
+          return profile.name == candidate;
+        });
+      };
+      if (!taken(base)) {
+        return base;
       }
-      std::vector<std::string> values;
-      values.reserve(array->size());
-      for (const auto& item : *array) {
-        if (const auto value = item.value<std::string>()) {
-          if (!value->empty()) {
-            values.push_back(*value);
-          }
+      for (std::size_t suffix = 2;; ++suffix) {
+        std::string candidate = base + "-" + std::to_string(suffix);
+        if (!taken(candidate)) {
+          return candidate;
         }
       }
-      target = std::move(values);
     }
+
+    void readProfileFields(const toml::table& table, AiProfile& profile) {
+      readString(table, "provider", profile.provider);
+      readString(table, "base_url", profile.baseUrl);
+      readString(table, "api_key", profile.apiKey);
+      readString(table, "model", profile.model);
+      readInt(table, "timeout_seconds", profile.timeoutSeconds, 1, 3600);
+    }
+
   } // namespace
+
+  std::string profileDisplayText(const AiProfile& profile) {
+    const std::string providerText =
+        profile.provider == "openai-compatible" ? i18n::tr("settings.ai.provider.openai-compatible") : profile.provider;
+    const std::string modelText = profile.model.empty() ? i18n::tr("ai.chat.model-unset") : profile.model;
+    const std::string info = i18n::tr("ai.chat.backend-info", "provider", providerText, "model", modelText);
+    return profile.name.empty() ? info : i18n::tr("ai.chat.profile-labeled", "name", profile.name, "info", info);
+  }
+
+  std::string validateAiProfileForSaving(const AiProfile& profile) {
+    const auto hasWhitespaceOrControl = [](std::string_view text) {
+      return std::ranges::any_of(text, [](char c) {
+        return std::isspace(static_cast<unsigned char>(c)) != 0 || std::iscntrl(static_cast<unsigned char>(c)) != 0;
+      });
+    };
+    const auto startsWithIgnoreCase = [](std::string_view text, std::string_view prefix) {
+      if (text.size() < prefix.size()) {
+        return false;
+      }
+      for (std::size_t index = 0; index < prefix.size(); ++index) {
+        if (std::tolower(static_cast<unsigned char>(text[index]))
+            != std::tolower(static_cast<unsigned char>(prefix[index]))) {
+          return false;
+        }
+      }
+      return true;
+    };
+    const auto isHttpUrl = [&hasWhitespaceOrControl, &startsWithIgnoreCase](std::string_view url) {
+      std::string_view rest;
+      if (startsWithIgnoreCase(url, "http://")) {
+        rest = url.substr(7);
+      } else if (startsWithIgnoreCase(url, "https://")) {
+        rest = url.substr(8);
+      } else {
+        return false;
+      }
+      if (rest.empty() || hasWhitespaceOrControl(url)) {
+        return false;
+      }
+      const auto hostEnd = rest.find_first_of("/?#");
+      std::string_view authority = hostEnd == std::string_view::npos ? rest : rest.substr(0, hostEnd);
+      if (const auto at = authority.rfind('@'); at != std::string_view::npos) {
+        authority.remove_prefix(at + 1);
+      }
+      if (authority.empty()) {
+        return false;
+      }
+      std::string_view host;
+      std::string_view port;
+      if (authority.front() == '[') {
+        // Bracketed IPv4/IPv6 literal, optionally followed by ":port".
+        const auto close = authority.find(']');
+        if (close == std::string_view::npos || close <= 1) {
+          return false;
+        }
+        host = authority.substr(0, close + 1);
+        if (close + 1 < authority.size()) {
+          if (authority[close + 1] != ':') {
+            return false;
+          }
+          port = authority.substr(close + 2);
+        }
+      } else {
+        const auto colon = authority.find(':');
+        if (colon != std::string_view::npos) {
+          host = authority.substr(0, colon);
+          port = authority.substr(colon + 1);
+        } else {
+          host = authority;
+        }
+      }
+      if (host.empty()) {
+        return false;
+      }
+      if (!port.empty() || authority.ends_with(':')) {
+        if (port.empty() || port.size() > 5 || !std::ranges::all_of(port, [](char c) {
+              return std::isdigit(static_cast<unsigned char>(c)) != 0;
+            })) {
+          return false;
+        }
+        int portNumber = 0;
+        for (const char c : port) {
+          portNumber = portNumber * 10 + (c - '0');
+        }
+        if (portNumber < 1 || portNumber > 65535) {
+          return false;
+        }
+      }
+      return true;
+    };
+    const std::string baseUrl = std::string(trimView(profile.baseUrl));
+    if (baseUrl.empty()) {
+      return i18n::tr("settings.ai.error.base-url");
+    }
+    if (!isHttpUrl(baseUrl)) {
+      return i18n::tr("settings.ai.error.base-url-format");
+    }
+    const std::string apiKey = std::string(trimView(profile.apiKey));
+    if (apiKey.empty()) {
+      return i18n::tr("settings.ai.error.api-key");
+    }
+    if (hasWhitespaceOrControl(apiKey)) {
+      return i18n::tr("settings.ai.error.api-key-format");
+    }
+    const std::string model = std::string(trimView(profile.model));
+    if (model.empty()) {
+      return i18n::tr("settings.ai.error.model");
+    }
+    if (hasWhitespaceOrControl(model)) {
+      return i18n::tr("settings.ai.error.model-format");
+    }
+    return {};
+  }
+
+  std::vector<AiProfile> AiConfig::profileList() const {
+    if (!profiles.empty()) {
+      return profiles;
+    }
+    return {AiProfile{
+        .name = "profile",
+        .provider = provider,
+        .baseUrl = baseUrl,
+        .apiKey = apiKey,
+        .model = model,
+        .timeoutSeconds = timeoutSeconds,
+    }};
+  }
+
+  AiProfile AiConfig::currentProfile() const {
+    return AiProfile{
+        .name = activeProfileName(),
+        .provider = provider,
+        .baseUrl = baseUrl,
+        .apiKey = apiKey,
+        .model = model,
+        .timeoutSeconds = timeoutSeconds,
+    };
+  }
+
+  std::string AiConfig::activeProfileName() const {
+    const auto list = profileList();
+    const auto matches = [this](const AiProfile& profile) { return profile.name == activeProfile; };
+    if (profiles.empty()) {
+      return list.empty() ? std::string("profile") : list.front().name;
+    }
+    if (const auto it = std::ranges::find_if(profiles, matches); it != profiles.end()) {
+      return it->name;
+    }
+    return list.empty() ? std::string("profile") : list.front().name;
+  }
+
+  bool AiConfig::selectProfile(std::string_view name) {
+    if (profiles.empty()) {
+      return name == "profile";
+    }
+    const auto it = std::ranges::find_if(profiles, [name](const AiProfile& profile) { return profile.name == name; });
+    if (it == profiles.end()) {
+      return false;
+    }
+    activeProfile = it->name;
+    provider = it->provider;
+    baseUrl = it->baseUrl;
+    apiKey = it->apiKey;
+    model = it->model;
+    timeoutSeconds = it->timeoutSeconds;
+    return true;
+  }
+
+  void AiConfig::syncActiveProfile() {
+    if (profiles.empty()) {
+      return;
+    }
+    const auto it =
+        std::ranges::find_if(profiles, [this](const AiProfile& profile) { return profile.name == activeProfile; });
+    if (it == profiles.end()) {
+      return;
+    }
+    it->provider = provider;
+    it->baseUrl = baseUrl;
+    it->apiKey = apiKey;
+    it->model = model;
+    it->timeoutSeconds = timeoutSeconds;
+  }
+
+  void AiConfig::ensureProfiles() {
+    if (!profiles.empty()) {
+      return;
+    }
+    profiles.push_back(
+        AiProfile{
+            .name = "profile",
+            .provider = provider,
+            .baseUrl = baseUrl,
+            .apiKey = apiKey,
+            .model = model,
+            .timeoutSeconds = timeoutSeconds,
+        }
+    );
+    activeProfile = "profile";
+  }
+
+  std::string AiConfig::addProfile() {
+    ensureProfiles();
+    syncActiveProfile();
+    // A copy of the active profile (address, API key, model, timeout): the new profile is selected
+    // immediately, so editing the fields afterwards leaves the source profile untouched.
+    AiProfile copy = currentProfile();
+    copy.name = uniqueProfileName("profile", profiles);
+    profiles.push_back(std::move(copy));
+    activeProfile = profiles.back().name;
+    return activeProfile;
+  }
+
+  std::string AiConfig::addProfileKeepingBase(const AiProfile& base) {
+    const std::string added = addProfile();
+    for (auto& profile : profiles) {
+      if (profile.name == base.name) {
+        profile.provider = base.provider;
+        profile.baseUrl = base.baseUrl;
+        profile.apiKey = base.apiKey;
+        profile.model = base.model;
+        profile.timeoutSeconds = base.timeoutSeconds;
+        break;
+      }
+    }
+    return added;
+  }
+
+  bool AiConfig::removeActiveProfile() {
+    if (profiles.size() <= 1) {
+      return false;
+    }
+    const std::string active = activeProfileName();
+    const auto it =
+        std::ranges::find_if(profiles, [&active](const AiProfile& profile) { return profile.name == active; });
+    if (it == profiles.end()) {
+      return false;
+    }
+    // Keep the selection adjacent: prefer the next profile, fall back to the previous one
+    // when the last profile was removed.
+    const std::size_t removedIndex = static_cast<std::size_t>(it - profiles.begin());
+    profiles.erase(it);
+    const std::size_t nextIndex = removedIndex < profiles.size() ? removedIndex : profiles.size() - 1;
+    (void)selectProfile(profiles[nextIndex].name);
+    return true;
+  }
 
   std::expected<AiConfig, std::string> parseAiConfig(std::string_view text, const std::string& sourceName) {
     const auto parsed = parseToml(text, std::filesystem::path(sourceName));
@@ -130,18 +386,64 @@ namespace luciole::ai {
     readString(*table, "model", config.model);
     readInt(*table, "timeout_seconds", config.timeoutSeconds, 1, 3600);
 
-    const toml::table* safety = table;
-    if (const auto* safetyNode = table->get("safety")) {
-      if (const auto* safetyTable = safetyNode->as_table()) {
-        safety = safetyTable;
+    // Older versions named the first profile "default"; normalize it to the "profile" family so every
+    // profile is named uniformly. Tracks old->new names to keep `active` pointing at the same entry.
+    std::map<std::string, std::string> renamed;
+    if (const auto* profilesNode = table->get("profiles")) {
+      const auto addProfile = [&config, &renamed](AiProfile profile, const std::string& explicitName) {
+        if (profile.name.empty()) {
+          profile.name = explicitName;
+        }
+        const std::string original = profile.name;
+        const bool legacyDefault = profile.name == "default";
+        if (legacyDefault) {
+          profile.name.clear();
+        }
+        profile.name = uniqueProfileName(profile.name, config.profiles);
+        // Remember which final name each requested name resolved to. The first entry claiming a name
+        // keeps it, so duplicates stay pointing at the original entry while a renamed explicit profile
+        // (e.g. "profile" colliding with a legacy "default") still resolves from `active`.
+        if (!original.empty()) {
+          renamed.try_emplace(original, profile.name);
+        }
+        config.profiles.push_back(std::move(profile));
+      };
+      if (const auto* array = profilesNode->as_array()) {
+        for (const auto& item : *array) {
+          const auto* entry = item.as_table();
+          if (entry == nullptr) {
+            return std::unexpected("[ai.profiles] entries must be tables");
+          }
+          AiProfile profile;
+          readString(*entry, "name", profile.name);
+          readProfileFields(*entry, profile);
+          addProfile(std::move(profile), "profile");
+        }
+      } else if (const auto* byName = profilesNode->as_table()) {
+        // Also accept [ai.profiles.NAME] tables, keyed by profile name.
+        for (const auto& [key, value] : *byName) {
+          const auto* entry = value.as_table();
+          if (entry == nullptr) {
+            return std::unexpected("[ai.profiles] entries must be tables");
+          }
+          AiProfile profile;
+          readProfileFields(*entry, profile);
+          addProfile(std::move(profile), std::string(key.str()));
+        }
+      } else {
+        return std::unexpected("[ai.profiles] must be an array of tables or a table");
       }
     }
-    readBool(*safety, "require_confirmation", config.requireConfirmation);
-    if (safety != table) {
-      readStringArray(*safety, "forbidden_commands", config.forbiddenCommands);
-    } else {
-      // Also accept the array directly under [ai], which older hand-written configs used.
-      readStringArray(*table, "forbidden_commands", config.forbiddenCommands);
+    if (!config.profiles.empty()) {
+      std::string active;
+      readString(*table, "active", active);
+      if (const auto it = renamed.find(active); it != renamed.end()) {
+        active = it->second;
+      }
+      // The active profile supplies the flat fields; fall back to the first profile when it is missing/unknown.
+      if (!config.selectProfile(active)) {
+        (void)config.selectProfile(config.profiles.front().name);
+      }
     }
     return config;
   }
@@ -281,22 +583,31 @@ namespace luciole::ai {
   std::string serializeAiConfig(const AiConfig& config) {
     toml::table ai;
     ai.insert_or_assign("enabled", config.enabled);
-    ai.insert_or_assign("provider", config.provider);
-    ai.insert_or_assign("base_url", config.baseUrl);
-    if (!config.apiKey.empty()) {
-      ai.insert_or_assign("api_key", config.apiKey);
+    if (config.profiles.empty()) {
+      ai.insert_or_assign("provider", config.provider);
+      ai.insert_or_assign("base_url", config.baseUrl);
+      if (!config.apiKey.empty()) {
+        ai.insert_or_assign("api_key", config.apiKey);
+      }
+      ai.insert_or_assign("model", config.model);
+      ai.insert_or_assign("timeout_seconds", static_cast<std::int64_t>(config.timeoutSeconds));
+    } else {
+      ai.insert_or_assign("active", config.activeProfileName());
+      toml::array profiles;
+      for (const auto& profile : config.profiles) {
+        toml::table entry;
+        entry.insert_or_assign("name", profile.name);
+        entry.insert_or_assign("provider", profile.provider);
+        entry.insert_or_assign("base_url", profile.baseUrl);
+        if (!profile.apiKey.empty()) {
+          entry.insert_or_assign("api_key", profile.apiKey);
+        }
+        entry.insert_or_assign("model", profile.model);
+        entry.insert_or_assign("timeout_seconds", static_cast<std::int64_t>(profile.timeoutSeconds));
+        profiles.push_back(std::move(entry));
+      }
+      ai.insert_or_assign("profiles", std::move(profiles));
     }
-    ai.insert_or_assign("model", config.model);
-    ai.insert_or_assign("timeout_seconds", static_cast<std::int64_t>(config.timeoutSeconds));
-
-    toml::table safety;
-    safety.insert_or_assign("require_confirmation", config.requireConfirmation);
-    toml::array commands;
-    for (const auto& command : config.forbiddenCommands) {
-      commands.push_back(command);
-    }
-    safety.insert_or_assign("forbidden_commands", std::move(commands));
-    ai.insert_or_assign("safety", std::move(safety));
 
     toml::table root;
     root.insert_or_assign("ai", std::move(ai));

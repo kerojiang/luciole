@@ -482,6 +482,9 @@ namespace ui {
     if (props.label.configure) {
       props.label.configure(label);
     }
+    if (props.configure) {
+      props.configure(*control);
+    }
     if (props.label.out != nullptr) {
       *props.label.out = &label;
     }

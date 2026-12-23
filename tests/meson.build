@@ -110,15 +110,16 @@ test_table = [
   {'name': 'chooser-policy', 'deps': [browser_dep, event_loop_dep], 'env': gio_env},
   {'name': 'file-chooser-portal', 'deps': [platform_dep, event_loop_dep], 'env': gio_env},
   {'name': 'palette-file', 'deps': [ui_dep]},
+  {'name': 'ai-attachments', 'deps': [ai_dep], 'env': gio_env},
   {'name': 'ai-config', 'deps': [ai_dep], 'env': gio_env},
   {'name': 'ai-chat', 'deps': [ai_dep]},
   {'name': 'ai-panel-dialog', 'deps': [ui_dep], 'env': gio_env},
+  {'name': 'ai-settings-dialog', 'deps': [ui_dep], 'env': gio_env},
   {'name': 'ai-markdown', 'deps': [ui_dep]},
   {'name': 'ai-prompt', 'deps': [ai_dep]},
-  {'name': 'ai-script-parser', 'deps': [ai_dep]},
-  {'name': 'ai-safety-checker', 'deps': [ai_dep]},
-  {'name': 'ai-executor', 'deps': [ai_dep], 'env': gio_env},
   {'name': 'ai-client', 'deps': [ai_dep]},
+  {'name': 'ai-executor', 'deps': [ai_dep], 'env': gio_env},
+  {'name': 'ai-safety-checker', 'deps': [ai_dep]},
   {'name': 'archive-volume', 'deps': [operations_dep]},
   {'name': 'smb-share', 'deps': [platform_dep]},
   {'name': 'smb-shares', 'deps': [fs_dep], 'env': gio_env},
@@ -127,6 +128,9 @@ test_table = [
 
 foreach entry : test_table
   name = entry['name']
+  if not ai_enabled and name.startswith('ai-')
+    continue
+  endif
   local_gio = 'GIO_USE_VFS=local' in entry.get('env', [])
   setup_sources = entry.get('setup', true) ? files('library_test_setup.cpp') : []
   exe = executable(name + '-test',

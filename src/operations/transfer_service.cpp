@@ -1134,7 +1134,7 @@ namespace {
               collecting = false;
               return false;
             }
-            revisions->renamed(source.metadata, statFd(item));
+            revisions->renamed(source.metadata, statFd(item), false, renameUpdatesDirectoryTimes(item));
             moves.push_back(contents(
                 MoveEffect::capture(
                     source.location, destination, source.parent.get(), target, item, revisions,

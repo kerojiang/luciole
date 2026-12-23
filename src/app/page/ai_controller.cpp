@@ -2,12 +2,16 @@
 
 #include "ai/ai_prompt.h"
 #include "ai/ai_safety_checker.h"
+#include "app/operation_hub.h"
 #include "app/page/active_popup.h"
+#include "app/page/dialog_dropdown.h"
 #include "app/page/page_context.h"
 #include "browser/browser_controller.h"
 #include "clipboard/text_clipboard.h"
 #include "fs/location.h"
 #include "i18n/i18n.h"
+#include "operations/create_service.h"
+#include "operations/trash_service.h"
 #include "render/scene/input_dispatcher.h"
 #include "ui/controls/input.h"
 #include "ui/dialogs/ai_panel_dialog.h"
@@ -16,6 +20,7 @@
 #include <algorithm>
 #include <cctype>
 #include <expected>
+#include <filesystem>
 #include <string>
 #include <utility>
 #include <vector>
@@ -35,16 +40,6 @@ namespace {
     return std::string(text);
   }
 
-  std::string joinLines(const std::vector<std::string>& lines) {
-    std::string out;
-    for (const auto& line : lines) {
-      if (!out.empty()) {
-        out += '\n';
-      }
-      out += line;
-    }
-    return out;
-  }
 } // namespace
 
 AiController::AiController(PageContext& page) : m_page(page) {
@@ -100,9 +95,10 @@ void AiController::updateDialogForConfig() {
   }
   const auto& cfg = m_config.config();
   m_dialog->setConfigurationEnabled(cfg.enabled);
+  m_dialog->setProfiles(cfg.profileList(), cfg.activeProfileName());
   if (!cfg.enabled) {
     m_dialog->setStatus(AiStatusLevel::Error);
-  } else if (!m_busy && !m_pendingScript) {
+  } else if (!m_busy) {
     m_dialog->setStatus(AiStatusLevel::Ready);
   }
 }
@@ -124,6 +120,13 @@ void AiController::finishTurn() {
   layoutPopup();
 }
 
+void AiController::appendBatchResult(const std::string& text) {
+  if (!m_batchResults.empty()) {
+    m_batchResults += "\n\n";
+  }
+  m_batchResults += text;
+}
+
 void AiController::appendToolResult(const std::string& text) {
   std::string content = "[工具结果]\n";
   content += text;
@@ -131,7 +134,26 @@ void AiController::appendToolResult(const std::string& text) {
     content.resize(kMaxToolResultChars);
     content += "\n…（工具结果过长，已截断）";
   }
-  m_history.push_back({.role = "user", .content = std::move(content)});
+  m_history.push_back({.role = "user", .content = std::move(content), .attachments = {}});
+}
+
+void AiController::clearInterruptedWork() {
+  if (m_request) {
+    m_request->cancel();
+    m_request.reset();
+  }
+  if (m_execution) {
+    m_execution->cancel();
+    m_execution.reset();
+  }
+  ++m_generation;
+  m_pending.reset();
+  m_queue.clear();
+  m_queueIndex = 0;
+  m_batchResults.clear();
+  if (m_dialog != nullptr) {
+    m_dialog->setConfirmationVisible(false);
+  }
 }
 
 void AiController::open(const std::string& instruction) {
@@ -170,21 +192,29 @@ void AiController::open(const std::string& instruction) {
     m_execution.reset();
   }
   m_history.clear();
-  m_pendingScript.reset();
-  m_activeScript = {};
+  m_queue.clear();
+  m_queueIndex = 0;
+  m_batchResults.clear();
+  m_pending.reset();
   m_steps = 0;
   m_busy = false;
 
   auto root = std::make_unique<AiPanelDialog>(
-      [this](const std::string& value) { send(value); }, [this] { stop(); }, [this] { confirmExecution(); },
-      [this] { cancelExecution(); }, [this] { m_page.dismissPopup(); }
+      [this](const std::string& value, const std::vector<luciole::ai::AiAttachment>& attachments) {
+        send(value, attachments);
+      },
+      [this] { stop(); }, [this] { confirmPending(); }, [this] { cancelPending(); }, [this] { m_page.dismissPopup(); },
+      [this](const std::string& name) { selectProfile(name); }, [this] { return pasteFromClipboard(); },
+      [this](const std::string& path) { addAttachmentFromPath(path); }
   );
   auto* dialog = root.get();
   dialog->setContext(m_context.currentDirectory, m_context.selectedFiles);
+  dialog->setProfiles(m_config.config().profileList(), m_config.config().activeProfileName());
   dialog->addToolMessage(i18n::tr("ai.chat.welcome"));
   if (!trimCopy(instruction).empty()) {
     dialog->setInstruction(instruction, true);
   }
+  root->setPopupContext(&m_page.dialogDropdown());
   m_page.showDialog(std::move(root), DialogWidth::Large, PopupDismiss::Explicit);
   if (!m_page.popupSurface()) {
     return;
@@ -199,9 +229,12 @@ void AiController::open(const std::string& instruction) {
       m_execution->cancel();
     }
     m_dialog = nullptr;
-    m_pendingScript.reset();
     m_request.reset();
     m_execution.reset();
+    m_pending.reset();
+    m_queue.clear();
+    m_queueIndex = 0;
+    m_batchResults.clear();
     m_history.clear();
     m_busy = false;
     m_page.focusFileList();
@@ -220,30 +253,42 @@ void AiController::open(const std::string& instruction) {
   layoutPopup();
 }
 
+void AiController::selectProfile(const std::string& name) {
+  if (m_dialog == nullptr) {
+    return;
+  }
+  luciole::ai::AiConfig next = m_config.config();
+  if (!next.selectProfile(name)) {
+    m_dialog->setProfiles(m_config.config().profileList(), m_config.config().activeProfileName());
+    return;
+  }
+  std::string error;
+  if (!saveConfig(next, error)) {
+    m_dialog->addToolMessage(i18n::tr("ai.error.profile-save", "detail", error), true);
+    m_dialog->setProfiles(m_config.config().profileList(), m_config.config().activeProfileName());
+    layoutPopup();
+    return;
+  }
+  const auto& saved = m_config.config();
+  m_dialog->setProfiles(saved.profileList(), saved.activeProfileName());
+  m_dialog->addToolMessage(
+      i18n::tr("ai.chat.profile-switched", "profile", luciole::ai::profileDisplayText(saved.currentProfile()))
+  );
+  layoutPopup();
+}
+
 void AiController::stop() {
   if (m_dialog == nullptr) {
     return;
   }
-  if (m_request) {
-    m_request->cancel();
-    m_request.reset();
-  }
-  if (m_execution) {
-    m_execution->cancel();
-    m_execution.reset();
-  }
-  ++m_generation;
-  if (m_pendingScript) {
-    m_pendingScript.reset();
-    m_dialog->setConfirmationVisible(false);
-  }
+  clearInterruptedWork();
   setBusy(false);
   m_dialog->setStatus(m_config.config().enabled ? AiStatusLevel::Ready : AiStatusLevel::Error);
   m_dialog->addToolMessage(i18n::tr("ai.chat.tool.cancelled"));
   layoutPopup();
 }
 
-void AiController::send(const std::string& text) {
+void AiController::send(const std::string& text, const std::vector<luciole::ai::AiAttachment>& attachments) {
   if (m_dialog == nullptr) {
     return;
   }
@@ -260,33 +305,107 @@ void AiController::send(const std::string& text) {
     return;
   }
   const std::string cleaned = trimCopy(text);
-  if (cleaned.empty()) {
+  if (cleaned.empty() && attachments.empty()) {
     return;
   }
-  // A new user message interrupts the active turn. requestStep() increments the generation and cancels
-  // both handles, so late callbacks from the previous turn are discarded before touching m_history.
-  if (m_busy || m_request || m_execution || m_pendingScript) {
-    if (m_request) {
-      m_request->cancel();
-      m_request.reset();
-    }
-    if (m_execution) {
-      m_execution->cancel();
-      m_execution.reset();
-    }
-    ++m_generation;
+  // A new user message interrupts the active turn (request, script, confirmation or pending batch).
+  if (m_busy || m_request || m_execution || m_pending || !m_queue.empty()) {
+    clearInterruptedWork();
     setBusy(false);
     m_dialog->addToolMessage(i18n::tr("ai.chat.tool.cancelled"));
   }
-  if (m_pendingScript) {
-    m_pendingScript.reset();
-    m_dialog->setConfirmationVisible(false);
-    appendToolResult("用户取消了脚本执行。");
-  }
-  m_dialog->addUserMessage(cleaned);
-  m_history.push_back({.role = "user", .content = cleaned});
+  m_dialog->addUserMessage(cleaned, attachments);
+  m_history.push_back(
+      {.role = "user",
+       .content = cleaned.empty() ? i18n::tr("ai.chat.attachment-only-prompt") : cleaned,
+       .attachments = attachments}
+  );
   m_steps = 0;
   requestStep();
+}
+
+bool AiController::pasteFromClipboard() {
+  if (m_dialog == nullptr) {
+    return false;
+  }
+  auto& clipboard = m_page.clipboard();
+  const std::weak_ptr<int> lifetime = m_lifetime;
+  if (clipboard.hasImage()) {
+    clipboard.requestImage([this, lifetime](std::optional<luciole::ClipboardImage> image) {
+      if (lifetime.expired() || m_dialog == nullptr) {
+        return;
+      }
+      if (!image) {
+        m_dialog->addToolMessage(i18n::tr("ai.chat.attachment-clipboard-failed"), true);
+        layoutPopup();
+        return;
+      }
+      addPendingAttachment(
+          luciole::ai::makeImageAttachment("clipboard." + image->extension, image->extension, image->bytes)
+      );
+    });
+    return true;
+  }
+  if (clipboard.hasFiles()) {
+    clipboard.requestFiles([this, lifetime](std::optional<luciole::ClipboardFiles> files) {
+      if (lifetime.expired() || m_dialog == nullptr) {
+        return;
+      }
+      if (!files || files->payload.locations.empty()) {
+        m_dialog->addToolMessage(i18n::tr("ai.chat.attachment-clipboard-failed"), true);
+        layoutPopup();
+        return;
+      }
+      bool loadedAny = false;
+      for (const auto& location : files->payload.locations) {
+        const auto path = location.nativePath();
+        if (!path) {
+          continue;
+        }
+        loadedAny = true;
+        addPendingAttachment(luciole::ai::loadAttachmentFromFile(*path));
+      }
+      if (!loadedAny) {
+        m_dialog->addToolMessage(i18n::tr("ai.chat.attachment-clipboard-failed"), true);
+        layoutPopup();
+      }
+    });
+    return true;
+  }
+  return false;
+}
+
+void AiController::addAttachmentFromPath(const std::string& path) {
+  if (m_dialog == nullptr) {
+    return;
+  }
+  std::filesystem::path requested(path);
+  if (requested.is_relative()) {
+    requested = std::filesystem::path(m_context.currentDirectory) / requested;
+  }
+  std::error_code ec;
+  auto resolved = std::filesystem::weakly_canonical(requested, ec);
+  if (ec || resolved.empty()) {
+    resolved = requested.lexically_normal();
+  }
+  addPendingAttachment(luciole::ai::loadAttachmentFromFile(resolved.string()));
+}
+
+void AiController::addPendingAttachment(std::expected<luciole::ai::AiAttachment, std::string> attachment) {
+  if (m_dialog == nullptr) {
+    return;
+  }
+  if (!attachment) {
+    m_dialog->addToolMessage(attachment.error(), true);
+    layoutPopup();
+    return;
+  }
+  if (!m_dialog->addPendingAttachment(*attachment)) {
+    m_dialog->addToolMessage(
+        i18n::tr("ai.attachment.error.too-many", "limit", static_cast<long>(luciole::ai::kMaxPendingAttachments)), true
+    );
+  }
+  layoutPopup();
 }
 
 void AiController::requestStep() {
@@ -320,6 +439,10 @@ void AiController::requestStep() {
     m_execution->cancel();
     m_execution.reset();
   }
+  if (m_pending) {
+    m_pending.reset();
+    m_dialog->setConfirmationVisible(false);
+  }
   const std::uint64_t serial = m_generation;
   const std::weak_ptr<int> lifetime = m_lifetime;
   setBusy(true, i18n::tr("ai.chat.status.thinking"));
@@ -349,132 +472,237 @@ void AiController::requestStep() {
 }
 
 void AiController::handleResponse(const std::string& raw) {
-  auto action = luciole::ai::parseAiAction(raw);
-  if (!action) {
-    m_history.push_back({.role = "assistant", .content = raw});
-    m_dialog->addToolMessage(i18n::tr("ai.chat.tool.parse-failed", "detail", action.error()), true);
-    appendToolResult("无法解析你上一条回复：" + action.error() + "。请只输出系统提示规定格式的 JSON 对象。");
+  auto actions = luciole::ai::parseAiActions(raw);
+  if (!actions) {
+    m_history.push_back({.role = "assistant", .content = raw, .attachments = {}});
+    m_dialog->addToolMessage(i18n::tr("ai.chat.tool.parse-failed", "detail", actions.error()), true);
+    appendToolResult(
+        "无法解析你上一条回复：" + actions.error() + "。请只输出系统提示规定格式的 JSON 对象或 JSON 数组。"
+    );
     requestStep();
     return;
   }
-  handleAction(*action, raw);
+  m_history.push_back({.role = "assistant", .content = raw, .attachments = {}});
+  if (actions->size() == 1 && actions->front().kind == luciole::ai::AiActionKind::Reply) {
+    m_dialog->addAssistantMessage(actions->front().content);
+    finishTurn();
+    return;
+  }
+  m_queue = std::move(*actions);
+  m_queueIndex = 0;
+  m_batchResults.clear();
+  runNextAction();
 }
 
-void AiController::handleAction(const luciole::ai::AiAction& action, const std::string& raw) {
-  switch (action.kind) {
-  case luciole::ai::AiActionKind::Reply:
-    m_history.push_back({.role = "assistant", .content = raw});
-    m_dialog->addAssistantMessage(action.content);
+void AiController::abortBatch(const std::string& toolText) {
+  appendBatchResult(toolText);
+  m_queueIndex = m_queue.size();
+  runNextAction();
+}
+
+void AiController::finishBatch() {
+  const std::string results = std::move(m_batchResults);
+  m_batchResults.clear();
+  m_queue.clear();
+  m_queueIndex = 0;
+  if (m_dialog == nullptr) {
+    return;
+  }
+  if (results.empty()) {
     finishTurn();
-    break;
+    return;
+  }
+  appendToolResult(results);
+  requestStep();
+}
+
+void AiController::runNextAction() {
+  while (m_dialog != nullptr && m_queueIndex < m_queue.size()) {
+    const auto action = m_queue[m_queueIndex++];
+    switch (action.kind) {
+    case luciole::ai::AiActionKind::Reply:
+      // parseAiActions rejects Reply inside a batch; handle defensively if it ever appears.
+      m_dialog->addAssistantMessage(action.content);
+      m_batchResults.clear();
+      m_queue.clear();
+      m_queueIndex = 0;
+      finishTurn();
+      return;
+    case luciole::ai::AiActionKind::ReadFile:
+    case luciole::ai::AiActionKind::WriteFile:
+    case luciole::ai::AiActionKind::ListDirectory:
+      // A failed or rejected step stops the rest of the batch: the model re-plans from the returned result.
+      if (!runFileAction(action)) {
+        m_queueIndex = m_queue.size();
+      }
+      break;
+    case luciole::ai::AiActionKind::DeleteFile: {
+      const auto confined = luciole::ai::confineAiPath(m_context.currentDirectory, action.path);
+      if (!confined) {
+        m_dialog->addToolMessage(i18n::tr("ai.error.path-outside", "path", action.path), true);
+        appendBatchResult("删除文件被拒绝：路径超出当前工作目录：" + action.path);
+        m_queueIndex = m_queue.size();
+        break;
+      }
+      std::error_code ec;
+      if (!std::filesystem::exists(*confined, ec)) {
+        m_dialog->addToolMessage(i18n::tr("ai.chat.tool.delete-failed", "path", *confined, "detail", "missing"), true);
+        appendBatchResult("删除文件失败：目标不存在：" + *confined);
+        m_queueIndex = m_queue.size();
+        break;
+      }
+      m_pending = PendingConfirmation{.action = action, .resolvedPath = *confined, .runScript = false};
+      m_dialog->setConfirmationVisible(true, i18n::tr("ai.chat.confirm-delete", "path", *confined));
+      setBusy(false);
+      m_dialog->setStatus(AiStatusLevel::Busy);
+      layoutPopup();
+      return;
+    }
+    case luciole::ai::AiActionKind::RunScript:
+      startScript(action);
+      if (m_pending || m_execution) {
+        return;
+      }
+      break;
+    }
+  }
+  finishBatch();
+}
+
+bool AiController::runFileAction(const luciole::ai::AiAction& action) {
+  const auto confined = luciole::ai::confineAiPath(m_context.currentDirectory, action.path);
+  switch (action.kind) {
   case luciole::ai::AiActionKind::ReadFile: {
-    m_history.push_back({.role = "assistant", .content = raw});
-    const std::string path = luciole::ai::resolveAiPath(m_context.currentDirectory, action.path);
-    const auto result = luciole::ai::readAiFile(path);
+    if (!confined) {
+      m_dialog->addToolMessage(i18n::tr("ai.error.path-outside", "path", action.path), true);
+      appendBatchResult("读取文件被拒绝：路径超出当前工作目录：" + action.path);
+      return false;
+    }
+    const auto result = luciole::ai::readAiFile(*confined);
     if (result.ok) {
       m_dialog->addToolMessage(
-          i18n::tr("ai.chat.tool.read-ok", "path", path, "bytes", static_cast<long>(result.text.size()))
+          i18n::tr("ai.chat.tool.read-ok", "path", *confined, "bytes", static_cast<long>(result.text.size()))
       );
-      appendToolResult("读取文件：" + path + "\n状态：成功\n内容：\n" + result.text);
+      appendBatchResult("读取文件：" + *confined + "\n状态：成功\n内容：\n" + result.text);
     } else {
-      m_dialog->addToolMessage(i18n::tr("ai.chat.tool.read-failed", "path", path, "detail", result.text), true);
-      appendToolResult("读取文件：" + path + "\n状态：失败\n原因：" + result.text);
+      m_dialog->addToolMessage(i18n::tr("ai.chat.tool.read-failed", "path", *confined, "detail", result.text), true);
+      appendBatchResult("读取文件：" + *confined + "\n状态：失败\n原因：" + result.text);
     }
-    requestStep();
-    break;
+    return result.ok;
   }
   case luciole::ai::AiActionKind::WriteFile: {
-    m_history.push_back({.role = "assistant", .content = raw});
-    const std::string path = luciole::ai::resolveAiPath(m_context.currentDirectory, action.path);
-    const auto result = luciole::ai::writeAiFile(path, action.content);
-    if (result.ok) {
-      m_dialog->addToolMessage(
-          i18n::tr("ai.chat.tool.write-ok", "path", path, "bytes", static_cast<long>(action.content.size()))
-      );
-      appendToolResult("写入文件：" + path + "\n状态：成功\n字节数：" + std::to_string(action.content.size()));
-      // Files may have changed: refresh the folder listing behind the dialog.
-      m_page.browser().refresh();
-    } else {
-      m_dialog->addToolMessage(i18n::tr("ai.chat.tool.write-failed", "path", path, "detail", result.text), true);
-      appendToolResult("写入文件：" + path + "\n状态：失败\n原因：" + result.text);
+    if (!confined) {
+      m_dialog->addToolMessage(i18n::tr("ai.error.path-outside", "path", action.path), true);
+      appendBatchResult("写入文件被拒绝：路径超出当前工作目录：" + action.path);
+      return false;
     }
-    requestStep();
-    break;
+    const std::filesystem::path target(*confined);
+    std::error_code ec;
+    if (std::filesystem::exists(target, ec)) {
+      m_dialog->addToolMessage(i18n::tr("ai.error.overwrite-denied", "path", *confined), true);
+      appendBatchResult("写入文件被拒绝：目标已存在，AI 不允许覆盖：" + *confined);
+      return false;
+    }
+    const auto parent = target.parent_path();
+    if (!std::filesystem::is_directory(parent, ec)) {
+      m_dialog->addToolMessage(
+          i18n::tr("ai.chat.tool.write-failed", "path", *confined, "detail", "parent directory missing"), true
+      );
+      appendBatchResult("写入文件失败：父目录不存在：" + parent.string());
+      return false;
+    }
+    // Every AI write is a single native CreateService job: its CreateReceipt is recorded by
+    // OperationHub, so Ctrl+Z reverses the creation through Luciole's own Undo/Redo stack.
+    auto job = m_page.jobs().create<luciole::CreateService>();
+    auto& creator = job->service<luciole::CreateService>();
+    if (!creator.prepareText(luciole::Location::fromPath(parent.string()), action.content)
+        || !creator.create(target.filename().string())) {
+      m_dialog->addToolMessage(
+          i18n::tr("ai.chat.tool.write-failed", "path", *confined, "detail", "create service busy"), true
+      );
+      appendBatchResult("写入文件失败：原生创建服务不可用：" + *confined);
+      return false;
+    }
+    m_dialog->addToolMessage(
+        i18n::tr("ai.chat.tool.write-ok", "path", *confined, "bytes", static_cast<long>(action.content.size()))
+    );
+    appendBatchResult(
+        "写入文件："
+        + *confined
+        + "\n状态：已纳入原生 Undo 栈（Ctrl+Z 可撤销）\n字节数："
+        + std::to_string(action.content.size())
+    );
+    m_page.browser().refresh();
+    return true;
   }
   case luciole::ai::AiActionKind::ListDirectory: {
-    m_history.push_back({.role = "assistant", .content = raw});
-    const std::string path = luciole::ai::resolveAiPath(m_context.currentDirectory, action.path);
-    const auto result = luciole::ai::listAiDirectory(path);
+    if (!confined) {
+      m_dialog->addToolMessage(i18n::tr("ai.error.path-outside", "path", action.path), true);
+      appendBatchResult("列出目录被拒绝：路径超出当前工作目录：" + action.path);
+      return false;
+    }
+    const auto result = luciole::ai::listAiDirectory(*confined);
     if (result.ok) {
       const auto count = static_cast<long>(result.text.empty() ? 0 : std::ranges::count(result.text, '\n') + 1);
-      m_dialog->addToolMessage(i18n::tr("ai.chat.tool.list-ok", "path", path, "count", count));
-      appendToolResult("列出目录：" + path + "\n状态：成功\n内容：\n" + result.text);
+      m_dialog->addToolMessage(i18n::tr("ai.chat.tool.list-ok", "path", *confined, "count", count));
+      appendBatchResult("列出目录：" + *confined + "\n状态：成功\n内容：\n" + result.text);
     } else {
-      m_dialog->addToolMessage(i18n::tr("ai.chat.tool.list-failed", "path", path, "detail", result.text), true);
-      appendToolResult("列出目录：" + path + "\n状态：失败\n原因：" + result.text);
+      m_dialog->addToolMessage(i18n::tr("ai.chat.tool.list-failed", "path", *confined, "detail", result.text), true);
+      appendBatchResult("列出目录：" + *confined + "\n状态：失败\n原因：" + result.text);
     }
-    requestStep();
-    break;
+    return result.ok;
   }
-  case luciole::ai::AiActionKind::Script:
-    handleScript(action, raw);
-    break;
+  default:
+    return false;
   }
 }
 
-void AiController::handleScript(const luciole::ai::AiAction& action, const std::string& raw) {
-  m_history.push_back({.role = "assistant", .content = raw});
-  // Scripts are always copied to the clipboard automatically.
-  bool copied = false;
-  if (m_page.clipboard().available()) {
-    m_page.clipboard().setClipboardText(action.script.script);
-    copied = true;
+void AiController::startScript(const luciole::ai::AiAction& action) {
+  const auto assessment = luciole::ai::assessAiScript(action.script, m_context.currentDirectory);
+  m_dialog->addScriptMessage(action.script, false);
+  std::string lines;
+  for (const auto& point : assessment.riskPoints) {
+    if (!lines.empty()) {
+      lines += '\n';
+    }
+    lines += "⚠ " + point;
   }
-  m_dialog->addScriptMessage(action.script, copied);
-  if (!copied) {
-    m_dialog->addToolMessage(i18n::tr("ai.error.clipboard-unavailable"), true);
-  }
-  const auto config = m_config.config();
-  const auto safety = luciole::ai::checkAiScript(action.script, config, m_context.currentDirectory);
-  std::vector<std::string> lines;
-  lines.reserve(safety.warnings.size());
-  for (const auto& warning : safety.warnings) {
-    lines.push_back("⚠ " + warning);
-  }
-  for (const auto& error : safety.errors) {
-    lines.push_back(i18n::tr("ai.panel.error-line", "message", error));
+  for (const auto& blocker : assessment.blockers) {
+    if (!lines.empty()) {
+      lines += '\n';
+    }
+    lines += "✕ " + blocker;
   }
   if (!lines.empty()) {
-    m_dialog->addToolMessage(joinLines(lines), !safety.allowed);
+    m_dialog->addToolMessage(lines, assessment.level == luciole::ai::ScriptRiskLevel::Blocked);
   }
-  if (!safety.allowed) {
-    appendToolResult("脚本未通过安全检查：\n" + joinLines(safety.errors));
-    requestStep();
+  if (assessment.level == luciole::ai::ScriptRiskLevel::Blocked) {
+    appendBatchResult("脚本被安全策略拒绝，未执行：\n" + lines);
+    m_queueIndex = m_queue.size();
     return;
   }
-  m_activeScript = action;
-  if (action.dryRun) {
-    executeScript(true);
-    return;
-  }
-  if (config.requireConfirmation) {
-    m_pendingScript = action;
-    m_dialog->setConfirmationVisible(true);
-    m_dialog->setStatus(AiStatusLevel::Busy);
+  if (assessment.level == luciole::ai::ScriptRiskLevel::Risky) {
+    // Risky scripts need an explicit confirmation that lists the concrete risk points above.
+    m_pending = PendingConfirmation{.action = action, .resolvedPath = {}, .runScript = true};
+    m_dialog->setConfirmationVisible(true, i18n::tr("ai.chat.confirm-script"));
     setBusy(false);
+    m_dialog->setStatus(AiStatusLevel::Busy);
     layoutPopup();
     return;
   }
-  executeScript(false);
+  executeScript(action, false);
 }
 
-void AiController::executeScript(bool dryRun) {
+void AiController::executeScript(const luciole::ai::AiAction& action, bool userConfirmed) {
   if (m_dialog == nullptr) {
     return;
   }
   const auto config = m_config.config();
   if (!config.enabled) {
     m_dialog->addToolMessage(i18n::tr("ai.error.disabled"), true);
+    m_batchResults.clear();
+    m_queue.clear();
+    m_queueIndex = 0;
     finishTurn();
     return;
   }
@@ -485,19 +713,18 @@ void AiController::executeScript(bool dryRun) {
   }
   const std::uint64_t serial = m_generation;
   const std::weak_ptr<int> lifetime = m_lifetime;
-  setBusy(true, i18n::tr(dryRun ? "ai.status.dry-run-running" : "ai.status.running"));
+  setBusy(true, i18n::tr("ai.status.running"));
   m_dialog->setStatus(AiStatusLevel::Busy);
   layoutPopup();
   m_execution = luciole::ai::AiExecutor::executeAsync(
-      config, m_context.currentDirectory, m_activeScript.script.language, m_activeScript.script.script, dryRun, true,
-      [this, lifetime, serial, dryRun](const luciole::ai::ExecutionResult& result) {
+      config, m_context.currentDirectory, action.script.language, action.script.script, userConfirmed,
+      [this, lifetime, serial](const luciole::ai::ExecutionResult& result) {
         if (lifetime.expired() || serial != m_generation || m_dialog == nullptr) {
           return;
         }
         m_execution.reset();
-        m_dialog->addExecutionMessage(dryRun, result);
-        std::string tool = dryRun ? "试运行结果：" : "执行结果：";
-        tool += "退出码 " + std::to_string(result.exitCode);
+        m_dialog->addExecutionMessage(result);
+        std::string tool = "脚本执行结果：退出码 " + std::to_string(result.exitCode);
         if (result.timedOut) {
           tool += "（超时）";
         }
@@ -508,33 +735,88 @@ void AiController::executeScript(bool dryRun) {
         tool += result.stdoutText.empty() ? "（无输出）" : result.stdoutText;
         tool += "\nstderr:\n";
         tool += result.stderrText.empty() ? "（无输出）" : result.stderrText;
-        appendToolResult(tool);
-        if (!dryRun) {
-          // Files may have changed: refresh the folder listing behind the dialog.
-          m_page.browser().refresh();
+        appendBatchResult(tool);
+        m_page.browser().refresh();
+        if (result.timedOut || result.cancelled || result.exitCode != 0) {
+          m_queueIndex = m_queue.size();
         }
-        requestStep();
+        runNextAction();
       }
   );
 }
 
-void AiController::confirmExecution() {
-  if (m_dialog == nullptr || m_busy || !m_pendingScript) {
+void AiController::trashPath(const std::string& path) {
+  if (m_dialog == nullptr) {
     return;
   }
-  m_activeScript = *m_pendingScript;
-  m_pendingScript.reset();
-  m_dialog->setConfirmationVisible(false);
-  executeScript(false);
+  auto job = m_page.jobs().create<luciole::TrashService>();
+  if (!job) {
+    m_dialog->addToolMessage(i18n::tr("ai.chat.tool.delete-failed", "path", path, "detail", "job unavailable"), true);
+    abortBatch("删除文件失败：无法创建原生删除任务：" + path);
+    return;
+  }
+  std::vector<luciole::Location> sources;
+  sources.push_back(luciole::Location::fromPath(path));
+  if (!job->service<luciole::TrashService>().prepare(std::move(sources))) {
+    m_dialog->addToolMessage(i18n::tr("ai.chat.tool.delete-failed", "path", path, "detail", "trash busy"), true);
+    abortBatch("删除文件失败：原生回收站服务不可用：" + path);
+    return;
+  }
+  const std::uint64_t serial = m_generation;
+  const std::weak_ptr<int> lifetime = m_lifetime;
+  job->whenFinished([this, lifetime, serial, path](OperationJob& done) {
+    if (lifetime.expired() || serial != m_generation || m_dialog == nullptr) {
+      return;
+    }
+    const auto& snapshot = done.service<luciole::TrashService>().snapshot();
+    const bool ok = snapshot.status == luciole::TrashStatus::Finished
+        && !snapshot.results.empty()
+        && std::ranges::all_of(snapshot.results, [](const auto& item) {
+                      return item.outcome == luciole::TrashOutcome::Trashed;
+                    });
+    if (ok) {
+      m_dialog->addToolMessage(i18n::tr("ai.chat.tool.delete-ok", "path", path));
+      appendBatchResult("删除文件：" + path + "\n状态：已移入回收站（Ctrl+Z 可撤销）");
+      m_page.browser().refresh();
+      runNextAction();
+      return;
+    }
+    m_dialog->addToolMessage(i18n::tr("ai.chat.tool.delete-failed", "path", path, "detail", "trash failed"), true);
+    appendBatchResult("删除文件：" + path + "\n状态：失败\n原因：未能移入回收站");
+    m_queueIndex = m_queue.size();
+    runNextAction();
+  });
+  setBusy(true, i18n::tr("ai.chat.status.deleting"));
+  m_dialog->setStatus(AiStatusLevel::Busy);
+  layoutPopup();
 }
 
-void AiController::cancelExecution() {
-  if (m_dialog == nullptr || !m_pendingScript) {
+void AiController::confirmPending() {
+  if (m_dialog == nullptr || m_busy || m_execution || !m_pending) {
     return;
   }
-  m_pendingScript.reset();
+  const auto pending = std::move(*m_pending);
+  m_pending.reset();
   m_dialog->setConfirmationVisible(false);
-  m_dialog->addToolMessage(i18n::tr("ai.chat.tool.cancelled"));
-  appendToolResult("用户取消了脚本执行。");
-  requestStep();
+  if (pending.runScript) {
+    executeScript(pending.action, true);
+  } else {
+    trashPath(pending.resolvedPath);
+  }
+}
+
+void AiController::cancelPending() {
+  if (m_dialog == nullptr || !m_pending) {
+    return;
+  }
+  const auto pending = std::move(*m_pending);
+  m_pending.reset();
+  m_dialog->setConfirmationVisible(false);
+  if (pending.runScript) {
+    m_dialog->addToolMessage(i18n::tr("ai.chat.tool.script-cancelled"));
+    abortBatch("用户取消了脚本执行，未运行脚本。");
+  } else {
+    m_dialog->addToolMessage(i18n::tr("ai.chat.tool.delete-cancelled", "path", pending.resolvedPath));
+    abortBatch("用户取消了删除：" + pending.resolvedPath);
+  }
 }

@@ -274,71 +274,75 @@
       "api-key-missing": "缺少 API Key：非本地端点需配置 [ai] api_key。",
       "base-url-empty": "base_url 为空。",
       "cancelled": "已取消。",
-      "clipboard-unavailable": "剪贴板不可用。",
-      "confirmation-required": "执行必须经过明确确认。",
       "disabled": "AI 助手未启用（请在 config.toml 的 [ai] 中设置 enabled = true）。",
       "empty-response": "模型返回了空响应。",
-      "empty-script": "模型返回中没有脚本。",
-      "exec-failed": "无法启动脚本：{detail}",
-      "exec-timeout": "脚本在 {seconds} 秒后超时终止。",
       "http-status": "HTTP {status}：{detail}",
       "invalid-response": "模型响应中没有消息内容。",
-      "invalid-working-dir": "工作目录无效：{path}",
+      "internal": "AI 请求发生内部错误：{detail}",
       "model-empty": "model 为空。",
       "network": "网络错误：{detail}",
       "not-local": "AI 助手只能在本地文件夹中使用。",
-      "parse-failed": "模型返回既不是合法 JSON，也不是脚本代码块。",
       "response-too-large": "模型响应超过 8 MiB 上限。",
-      "temp-file": "无法创建临时脚本：{detail}",
       "timeout": "模型请求超时。",
-      "unsupported-language": "不支持的脚本语言：{language}",
       "unsupported-provider": "不支持的 AI 提供方：{provider}",
       "missing-path": "模型回复缺少 path。",
       "missing-content": "模型回复缺少 content。",
-      "unknown-action": "未知操作：{type}"
-    },
-    "panel": {
-      "error-line": "✕ {message}"
+      "unknown-action": "未知操作：{type}",
+      "path-outside": "路径超出当前工作目录：{path}",
+      "overwrite-denied": "不允许覆盖已存在的文件：{path}",
+      "batch-item": "第 {index} 条指令无效：{detail}",
+      "confirmation-required": "该操作需要用户明确确认。",
+      "empty-script": "模型返回中没有脚本。",
+      "exec-failed": "无法启动脚本：{detail}",
+      "exec-timeout": "脚本在 {seconds} 秒后超时终止。",
+      "invalid-action": "模型返回的指令格式无效。",
+      "invalid-working-dir": "工作目录无效：{path}",
+      "missing-script": "模型回复缺少 script。",
+      "reply-not-alone": "reply 只能单独输出，不能和批量指令混在一起。",
+      "temp-file": "无法创建临时脚本：{detail}",
+      "too-many-actions": "模型一次返回的指令过多（上限 {limit} 条）。",
+      "unsupported-language": "不支持的脚本语言：{language}",
+      "profile-save": "保存 AI 配置失败：{detail}"
     },
     "safety": {
       "error": {
+        "dangerous": "脚本包含高危破坏性操作，已拒绝执行。",
         "forbidden": "脚本包含禁止执行的命令：{command}",
         "unsupported-language": "不支持的脚本语言：{language}"
       },
       "warning": {
         "copy": "脚本包含复制操作。",
         "delete": "脚本包含删除文件操作。",
-        "dry-run": "请先试运行并检查将要执行的操作。",
-        "mkdir": "脚本包含创建目录操作。",
+        "dynamic": "脚本包含变量展开、命令替换或通配符，无法静态确认实际执行的命令与路径。",
+        "find-actions": "脚本使用了 find 的 -delete、-exec 等会删除文件或执行命令的选项。",
+        "mkdir": "脚本包含创建目录或文件操作。",
         "move": "脚本包含移动或重命名操作。",
+        "network": "脚本包含网络或远程访问操作。",
+        "outside-path": "脚本引用了工作目录之外的路径：{path}",
         "permission": "脚本会修改权限或所有者。",
+        "python-arbitrary": "Python 脚本可执行任意文件操作或系统调用，静态检查无法确认其无风险。",
         "risk-high": "模型将该脚本标记为高风险。",
+        "risk-medium": "模型将该脚本标记为中风险。",
+        "sed-inplace": "脚本使用 sed 就地修改文件。",
+        "unknown-command": "脚本会执行命令“{command}”，该命令不在只读白名单内，无法确认无风险。",
         "write": "脚本会写入文件。"
       }
     },
-    "status": {
-      "dry-run-running": "正在试运行…",
-      "running": "正在执行脚本…"
-    },
     "chat": {
-      "welcome": "可以和我对话，也可以让我读取、写入文件或试运行脚本。",
+      "welcome": "可以和我对话，也可以让我读取、列出、新建或删除文件，或生成并执行脚本（会先做风险评估）；经确认的操作可用 Ctrl+Z 撤销。",
+      "backend-info": "后端：{provider} · 模型：{model}",
+      "model-unset": "（未设置）",
+      "elapsed-seconds": "{seconds} 秒",
       "context": "当前目录：{dir} · 选中：{files}",
       "context-none": "当前目录：{dir} · 未选中文件",
       "input-placeholder": "输入消息，Enter 发送，Shift+Enter 换行…",
       "send": "发送",
       "stop": "停止",
-      "copied": "已复制到剪贴板",
-      "script-meta": "{language} · 风险：{risk}",
-      "dry-run-title": "试运行结果",
-      "exec-title": "执行结果",
-      "exit-code": "退出码：{code}",
-      "timed-out": "（超时）",
-      "cancelled": "（已取消）",
-      "no-output": "（无输出）",
-      "confirm-title": "AI 请求执行脚本：",
-      "confirm-execute": "确认执行",
+      "confirm-title": "AI 请求执行操作：",
+      "confirm-execute": "确认",
       "status": {
-        "thinking": "AI 正在思考，请稍候…"
+        "thinking": "AI 正在思考，请稍候…",
+        "deleting": "正在移入回收站…"
       },
       "tool": {
         "read-ok": "已读取 {path}（{bytes} 字节）",
@@ -349,17 +353,55 @@
         "list-failed": "列出目录失败：{path}（{detail}）",
         "parse-failed": "无法解析操作：{detail}",
         "step-limit": "已达到单轮操作步数上限，请继续输入以便我接着处理。",
-        "cancelled": "已取消脚本执行。",
-        "request-failed": "请求失败：{detail}"
-      }
+        "cancelled": "已取消。",
+        "request-failed": "请求失败：{detail}",
+        "delete-ok": "已删除 {path}（移入回收站）",
+        "delete-failed": "删除失败：{path}（{detail}）",
+        "delete-cancelled": "已取消删除：{path}",
+        "script-cancelled": "已取消执行脚本。"
+      },
+      "copied": "已复制到剪贴板",
+      "script-meta": "{language} 脚本",
+      "exec-title": "执行结果",
+      "exit-code": "退出码：{code}",
+      "timed-out": "（超时）",
+      "cancelled": "（已取消）",
+      "no-output": "（无输出）",
+      "confirm-delete": "AI 请求删除：{path}（移入回收站，可用 Ctrl+Z 撤销）",
+      "confirm-script": "AI 请求执行上述脚本，请先查看列出的风险点再确认。",
+      "profile-switched": "已切换配置：{profile}",
+      "profile-labeled": "{name} · {info}",
+      "attach-file": "添加文件",
+      "file-path-placeholder": "输入文件路径（相对当前目录或绝对路径）",
+      "file-add": "添加",
+      "attachment-image": "图片：{name}",
+      "attachment-file": "文件：{name}",
+      "attachment-remove": "移除附件",
+      "attachment-clipboard-failed": "无法从剪贴板读取图片或文件",
+      "attachment-only-prompt": "请查看附件。"
     },
     "tool": {
       "error-missing": "路径不存在",
       "error-not-file": "不是普通文件",
       "error-not-directory": "不是目录",
       "error-binary": "二进制文件",
+      "error-encoding": "文件不是有效的 UTF-8 文本，无法读取",
       "error-io": "输入输出错误",
       "truncated": "…（已截断，仅显示前 {bytes} 字节）"
+    },
+    "status": {
+      "running": "正在执行脚本…"
+    },
+    "attachment": {
+      "error": {
+        "read": "无法读取文件：{path}",
+        "unsupported-image": "不支持的图片格式：{name}（支持 PNG、JPEG、WebP、GIF）",
+        "unsupported": "不支持的文件类型：{name}（仅支持文本文件和 PNG/JPEG/WebP/GIF 图片）",
+        "too-large": "文件过大：{name}（{size} 字节，上限 {limit} 字节）",
+        "too-many": "附件数量已达上限（最多 {limit} 个）",
+        "not-found": "文件不存在：{path}",
+        "is-directory": "不能添加文件夹：{path}"
+      }
     }
   },
   "app": {
@@ -1984,22 +2026,20 @@
         "placeholder": "例如 http://127.0.0.1:11434/v1"
       },
       "card": {
-        "connection": "连接",
-        "safety": "安全"
+        "connection": "连接"
       },
       "enabled": {
         "hint": "关闭后，右键菜单的 AI 入口和搜索框的 AI 模式都会隐藏。",
         "label": "启用 AI 助手"
       },
       "error": {
+        "save": "保存 AI 设置失败：{detail}",
         "base-url": "接口地址不能为空。",
+        "base-url-format": "接口地址格式不正确，需以 http:// 或 https:// 开头。",
+        "api-key": "API Key 不能为空。",
+        "api-key-format": "API Key 不能包含空格或控制字符。",
         "model": "模型名称不能为空。",
-        "save": "保存 AI 设置失败：{detail}"
-      },
-      "forbidden-commands": {
-        "hint": "用逗号分隔的命令名；脚本包含这些命令时禁止执行并提示用户，未列出的命令均允许。",
-        "label": "禁止的命令",
-        "placeholder": "sudo, su, rm, mkfs, dd"
+        "model-format": "模型名称不能包含空格或控制字符。"
       },
       "model": {
         "hint": "发送给接口的模型标识。",
@@ -2011,14 +2051,16 @@
         "label": "提供方",
         "openai-compatible": "OpenAI 兼容"
       },
-      "require-confirmation": {
-        "hint": "必须先成功试运行并手动确认，才会真正执行脚本。",
-        "label": "执行前需要确认"
-      },
       "saved": "AI 设置已保存。",
       "timeout": {
         "hint": "等待模型响应的秒数（1–3600）。",
         "label": "请求超时"
+      },
+      "profiles": {
+        "label": "配置",
+        "hint": "先填写下方接口地址、API Key 和模型，再点 + 保存为新配置（原配置保持不变）。",
+        "add": "添加配置",
+        "remove": "删除当前配置"
       }
     },
     "browse-archives": {
@@ -2547,7 +2589,8 @@
       "up": "向上",
       "validate": "确认",
       "zoom-in": "放大",
-      "zoom-out": "缩小"
+      "zoom-out": "缩小",
+      "open-ai": "打开 AI 助手"
     },
     "dialog": {
       "title": "键盘快捷键"
@@ -2593,7 +2636,8 @@
       "return-to-list": "返回文件列表",
       "search-files": "搜索文件",
       "split-switch-pane": "切换拆分视图 / 切换窗格",
-      "toggle-item": "选中 / 取消选中光标所在的项目"
+      "toggle-item": "选中 / 取消选中光标所在的项目",
+      "open-ai": "打开 AI 助手"
     },
     "section": {
       "commands": "命令",

@@ -1967,7 +1967,7 @@ namespace {
     luciole::ConfigService service(fixture.paths());
     TEST_CHECK(service.reload());
     auto edited = service.settings().browser.keybinds;
-    TEST_CHECK(luciole::keybindCommands(luciole::KeybindScope::FileBrowser).size() == 46);
+    TEST_CHECK(luciole::keybindCommands(luciole::KeybindScope::FileBrowser).size() == 47);
     for (std::size_t i = 0; i < commands.size(); ++i) {
       TEST_CHECK(edited.chords(commands[i])[0] == luciole::parseKeybindChord(defaults[i]));
       TEST_CHECK(luciole::keybindCommandFromKey(luciole::keybindCommandKey(commands[i])) == commands[i]);
@@ -2004,6 +2004,38 @@ namespace {
     TEST_CHECK(!luciole::keybindConfigValid(conflict));
   }
 
+  void testOpenAiKeybind() {
+    using K = luciole::KeybindCommand;
+    Fixture fixture;
+    luciole::ConfigService service(fixture.paths());
+    TEST_CHECK(service.reload());
+    const auto& defaults = service.settings().browser.keybinds;
+    TEST_CHECK(luciole::keybindCommandKey(K::OpenAi) == "open_ai");
+    TEST_CHECK(luciole::keybindCommandFromKey("open_ai") == K::OpenAi);
+    TEST_CHECK(defaults.chords(K::OpenAi)[0] == luciole::parseKeybindChord("Ctrl+Shift+A"));
+    TEST_CHECK(!defaults.chords(K::OpenAi)[1]);
+    TEST_CHECK(luciole::keybindShortcutLabel(defaults, K::OpenAi) == "Ctrl+Shift+A");
+    TEST_CHECK(!luciole::keybindCommandLabel(K::OpenAi).empty());
+    TEST_CHECK(luciole::keybindConfigValid(defaults));
+    TEST_CHECK(!luciole::keybindConflict(defaults, K::OpenAi, 0, *defaults.chords(K::OpenAi)[0]).has_value());
+
+    // The shortcut is configurable through config.toml and participates in conflict detection.
+    fixture.write("config.toml", "[browser.keybinds]\nopen_ai = [\"Ctrl+Alt+A\"]\n");
+    TEST_CHECK(service.reload());
+    TEST_CHECK(service.settings().browser.keybinds.chords(K::OpenAi)[0] == luciole::parseKeybindChord("Ctrl+Alt+A"));
+
+    fixture.write("config.toml", "[browser.keybinds]\nopen_ai = []\n");
+    TEST_CHECK(service.reload());
+    TEST_CHECK(!service.settings().browser.keybinds.chords(K::OpenAi).front());
+
+    fixture.write("config.toml", "[browser.keybinds]\nopen_ai = [\"Ctrl+C\"]\n");
+    TEST_CHECK(!service.reload());
+
+    auto conflict = luciole::KeybindConfig{};
+    luciole::setKeybindChord(conflict, K::OpenAi, 0, luciole::parseKeybindChord("Ctrl+C"));
+    TEST_CHECK(!luciole::keybindConfigValid(conflict));
+    TEST_CHECK(luciole::keybindConflict(conflict, K::OpenAi, 0, *conflict.chords(K::OpenAi)[0]) == K::Copy);
+  }
   void testShortcutDefaultsYieldToSavedBindings() {
     using K = luciole::KeybindCommand;
     constexpr auto table = "[browser.keybinds]\n";
@@ -2138,6 +2170,7 @@ int main() {
     testThumbnailSettings();
     testKeybinds();
     testFolderAndClipboardKeybinds();
+    testOpenAiKeybind();
     testShortcutDefaultsYieldToSavedBindings();
     testStaleKeybindEditDoesNotWriteConflicts();
     testOverrideSaving();

@@ -3,7 +3,9 @@
 #include "app/operation_hub.h"
 #include "app/page/about_controller.h"
 #include "app/page/active_popup.h"
+#if LUCIOLE_WITH_AI
 #include "app/page/ai_controller.h"
+#endif
 #include "app/page/application_chooser_controller.h"
 #include "app/page/archive_controller.h"
 #include "app/page/batch_rename_controller.h"
@@ -116,9 +118,11 @@ public:
   void setEntryFilter(const luciole::DirectoryModel::EntryFilter& filter);
   bool choosing() const override;
   bool aiEnabled() const override;
+#if LUCIOLE_WITH_AI
   luciole::ai::AiConfig aiConfig() const override;
   bool saveAiConfig(const luciole::ai::AiConfig& config, std::string& error) override;
   void openAiPanel(std::string instruction) override;
+#endif
   bool smbShareAvailable() const override;
   void openSmbShare(std::string folder) override;
 
@@ -477,7 +481,9 @@ private:
   DialogDropdown m_dialogDropdown{*this, m_connection, m_renderer};
   TrashController m_trashController{*this};
   RecentController m_recentController;
+#if LUCIOLE_WITH_AI
   AiController m_aiController{*this};
+#endif
   SmbShareController m_smbShareController{*this};
   FolderViewController m_folderView{*this, m_folderViews, m_browser, m_miller};
   RenameController m_renameController{*this, m_pins};

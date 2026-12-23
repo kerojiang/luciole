@@ -248,6 +248,7 @@ namespace ui {
   struct SelectableLabelProps {
     SelectableLabel** out = nullptr;
     LabelProps label;
+    std::function<void(SelectableLabel&)> configure = nullptr;
   };
 
   struct BoxProps {

@@ -1,5 +1,8 @@
 #include "ui/dialogs/settings_dialog.h"
 
+#if LUCIOLE_WITH_AI
+#include "ai/ai_config.h"
+#endif
 #include "i18n/i18n.h"
 #include "ui/builders.h"
 #include "ui/controls/button.h"
@@ -122,35 +125,15 @@ namespace {
     }
     return KeyChord{chord->sym, chord->modifiers};
   }
-  std::vector<std::string> splitAiList(std::string_view text) {
-    std::vector<std::string> values;
-    std::size_t start = 0;
-    while (start <= text.size()) {
-      const std::size_t comma = text.find(',', start);
-      const std::size_t end = comma == std::string_view::npos ? text.size() : comma;
-      auto value = StringUtils::trim(text.substr(start, end - start));
-      if (!value.empty()) {
-        values.push_back(std::move(value));
-      }
-      if (comma == std::string_view::npos) {
-        break;
-      }
-      start = comma + 1;
-    }
-    return values;
+
+#if LUCIOLE_WITH_AI
+  bool aiProfileComplete(const luciole::ai::AiProfile& profile) {
+    return luciole::ai::validateAiProfileForSaving(profile).empty();
   }
-  std::string joinAiList(const std::vector<std::string>& values) {
-    std::string out;
-    for (const auto& value : values) {
-      if (!out.empty()) {
-        out += ", ";
-      }
-      out += value;
-    }
-    return out;
-  }
+#endif
 } // namespace
 
+#if LUCIOLE_WITH_AI
 SettingsDialog::SettingsDialog(
     std::function<void(luciole::OverrideEdit)> change, std::function<void()> reset, std::function<void()> close,
     std::function<void()> clearThumbnails, bool compositorSupportsSSD, luciole::ai::AiConfig aiConfig,
@@ -158,6 +141,14 @@ SettingsDialog::SettingsDialog(
 )
     : m_change(std::move(change)), m_resetAll(std::move(reset)), m_saveAi(std::move(saveAi)),
       m_ai(std::move(aiConfig)) {
+  m_aiProfileBase = m_ai.currentProfile();
+#else
+SettingsDialog::SettingsDialog(
+    std::function<void(luciole::OverrideEdit)> change, std::function<void()> reset, std::function<void()> close,
+    std::function<void()> clearThumbnails, bool compositorSupportsSSD
+)
+    : m_change(std::move(change)), m_resetAll(std::move(reset)) {
+#endif
   setDirection(FlexDirection::Vertical);
   setAlign(FlexAlign::Stretch);
   luciole::applyDialogStyle(*this);
@@ -931,6 +922,7 @@ void SettingsDialog::addKeybinds() {
   syncKeybinds();
 }
 
+#if LUCIOLE_WITH_AI
 void SettingsDialog::addAiPage() {
   section(i18n::tr("settings.section.ai"), "sparkles");
   card(i18n::tr("settings.ai.card.connection"));
@@ -941,19 +933,109 @@ void SettingsDialog::addAiPage() {
   );
 
   {
-    auto control = std::make_unique<Select>();
-    auto* select = control.get();
-    select->setOptions({i18n::tr("settings.ai.provider.openai-compatible")});
-    select->setMinWidth(180.0F);
-    select->setMaxWidth(180.0F);
-    select->setFontSize(Style::fontSizeCaption);
-    select->setSelectedIndexSilently(0);
-    select->setOnSelectionChanged([this](std::size_t, std::string_view) {
-      updateAi([](luciole::ai::AiConfig& config) { config.provider = "openai-compatible"; });
+    auto select = std::make_unique<Select>();
+    auto* profileSelect = select.get();
+    m_aiProfileSelect = profileSelect;
+    profileSelect->setMinWidth(280.0F);
+    profileSelect->setMaxWidth(280.0F);
+    profileSelect->setFontSize(Style::fontSizeCaption);
+    profileSelect->setControlHeight(Style::controlHeight);
+    profileSelect->setOnSelectionChanged([this, profileSelect](std::size_t index, std::string_view) {
+      const auto profiles = m_ai.profileList();
+      if (index >= profiles.size()) {
+        return;
+      }
+      const std::string name = profiles[index].name;
+      if (name != m_ai.activeProfileName()) {
+        if (!commitAiInputs()) {
+          const auto current = m_ai.profileList();
+          for (std::size_t i = 0; i < current.size(); ++i) {
+            if (current[i].name == m_ai.activeProfileName()) {
+              profileSelect->setSelectedIndexSilently(i);
+              break;
+            }
+          }
+          return;
+        }
+        if (updateAi([&name](luciole::ai::AiConfig& config) { (void)config.selectProfile(name); })) {
+          m_aiProfileBase = m_ai.currentProfile();
+        }
+      }
     });
-    addAiRow(i18n::tr("settings.ai.provider.label"), i18n::tr("settings.ai.provider.hint"), std::move(control));
-    m_aiRows.emplace_back([select] { select->setSelectedIndexSilently(0); });
+    Button* deleteButton = nullptr;
+    auto controls = ui::row(
+        {.align = FlexAlign::Center, .gap = 6.0F}, std::move(select),
+        ui::button(
+            {.glyph = "plus",
+             .glyphSize = Style::baseGlyphSize,
+             .variant = ButtonVariant::Ghost,
+             .tooltip = i18n::tr("settings.ai.profiles.add"),
+             .onClick =
+                 [this] {
+                   if (!commitAiInputs()) {
+                     return;
+                   }
+                   // A blank placeholder profile (empty URL/key/model) is simply filled in place; editing an
+                   // existing profile and pressing "+" saves the edited values as a new profile while the
+                   // previous values stay under the original profile.
+                   if (m_aiProfileBase && aiProfileComplete(*m_aiProfileBase)) {
+                     const auto base = *m_aiProfileBase;
+                     if (updateAi([&base](luciole::ai::AiConfig& config) {
+                           (void)config.addProfileKeepingBase(base);
+                         })) {
+                       m_aiProfileBase = m_ai.currentProfile();
+                     }
+                   } else {
+                     m_aiProfileBase = m_ai.currentProfile();
+                   }
+                 }}
+        ),
+        ui::button(
+            {.out = &deleteButton,
+             .glyph = "trash",
+             .glyphSize = Style::baseGlyphSize,
+             .variant = ButtonVariant::Ghost,
+             .tooltip = i18n::tr("settings.ai.profiles.remove"),
+             .onClick = [this] {
+               if (updateAi([](luciole::ai::AiConfig& config) { (void)config.removeActiveProfile(); })) {
+                 m_aiProfileBase = m_ai.currentProfile();
+               }
+             }}
+        )
+    );
+    m_aiProfileDelete = deleteButton;
+    addAiRow(i18n::tr("settings.ai.profiles.label"), i18n::tr("settings.ai.profiles.hint"), std::move(controls));
+    m_aiRows.emplace_back([this, profileSelect] {
+      const auto profiles = m_ai.profileList();
+      std::vector<std::string> options;
+      options.reserve(profiles.size());
+      std::size_t activeIndex = 0;
+      for (std::size_t index = 0; index < profiles.size(); ++index) {
+        options.push_back(luciole::ai::profileDisplayText(profiles[index]));
+        if (profiles[index].name == m_ai.activeProfileName()) {
+          activeIndex = index;
+        }
+      }
+      profileSelect->setOptions(std::move(options));
+      if (!profiles.empty()) {
+        profileSelect->setSelectedIndexSilently(activeIndex);
+      }
+      if (m_aiProfileDelete != nullptr) {
+        m_aiProfileDelete->setEnabled(profiles.size() > 1);
+      }
+    });
   }
+
+  // Only one provider protocol is supported; show it as static text instead of a single-option dropdown.
+  addAiRow(
+      i18n::tr("settings.ai.provider.label"), i18n::tr("settings.ai.provider.hint"),
+      ui::label(
+          {.text = i18n::tr("settings.ai.provider.openai-compatible"),
+           .fontSize = Style::fontSizeCaption,
+           .maxWidth = 180.0F,
+           .textAlign = TextAlign::End}
+      )
+  );
 
   addAiInput(
       i18n::tr("settings.ai.base-url.label"), i18n::tr("settings.ai.base-url.hint"),
@@ -993,18 +1075,6 @@ void SettingsDialog::addAiPage() {
     });
   }
 
-  card(i18n::tr("settings.ai.card.safety"));
-  addAiToggle(
-      i18n::tr("settings.ai.require-confirmation.label"), i18n::tr("settings.ai.require-confirmation.hint"),
-      [](const luciole::ai::AiConfig& config) { return config.requireConfirmation; },
-      [](luciole::ai::AiConfig& config, bool value) { config.requireConfirmation = value; }
-  );
-  addAiInput(
-      i18n::tr("settings.ai.forbidden-commands.label"), i18n::tr("settings.ai.forbidden-commands.hint"),
-      i18n::tr("settings.ai.forbidden-commands.placeholder"), false,
-      [](const luciole::ai::AiConfig& config) { return joinAiList(config.forbiddenCommands); },
-      [](luciole::ai::AiConfig& config, const std::string& value) { config.forbiddenCommands = splitAiList(value); }
-  );
   syncAi();
 }
 
@@ -1038,12 +1108,13 @@ void SettingsDialog::addAiInput(
   const auto commit = [this, input, getter, setter] {
     const auto value = input->value();
     if (value == getter(m_ai)) {
-      return;
+      return true;
     }
-    updateAi([&setter, &value](luciole::ai::AiConfig& config) { setter(config, value); });
+    return updateAi([&setter, &value](luciole::ai::AiConfig& config) { setter(config, value); });
   };
-  input->setOnSubmit([commit](const std::string&) { commit(); });
-  input->setOnFocusLoss(commit);
+  input->setOnSubmit([commit](const std::string&) { (void)commit(); });
+  input->setOnFocusLoss([commit] { (void)commit(); });
+  m_aiInputAppliers.emplace_back([input, setter](luciole::ai::AiConfig& config) { setter(config, input->value()); });
   addAiRow(title, subtitle, std::move(control));
   m_aiRows.emplace_back([this, input, getter] {
     if (!input->inputArea()->focused()) {
@@ -1068,30 +1139,38 @@ void SettingsDialog::addAiToggle(
   m_aiRows.emplace_back([this, control, getter] { control->setCheckedImmediate(getter(m_ai)); });
 }
 
-void SettingsDialog::updateAi(const std::function<void(luciole::ai::AiConfig&)>& mutate) {
+bool SettingsDialog::updateAi(const std::function<void(luciole::ai::AiConfig&)>& mutate) {
   luciole::ai::AiConfig next = m_ai;
   mutate(next);
   next.timeoutSeconds = std::clamp(next.timeoutSeconds, 1, 3600);
-  std::string problem;
-  if (next.baseUrl.empty()) {
-    problem = i18n::tr("settings.ai.error.base-url");
-  } else if (next.model.empty()) {
-    problem = i18n::tr("settings.ai.error.model");
+  next.syncActiveProfile();
+  if (const auto problem = luciole::ai::validateAiProfileForSaving(next.currentProfile()); !problem.empty()) {
+    // Keep the typed text on screen so the user can correct it; `m_ai` stays at the last valid state.
+    setStatus(problem, true);
+    return false;
   }
   std::string error;
-  if (problem.empty() && m_saveAi && !m_saveAi(next, error)) {
-    problem = i18n::tr("settings.ai.error.save", "detail", error);
-  }
-  if (!problem.empty()) {
-    setStatus(problem, true);
+  if (m_saveAi && !m_saveAi(next, error)) {
+    setStatus(i18n::tr("settings.ai.error.save", "detail", error), true);
     syncAi();
-    return;
+    return false;
   }
   m_ai = std::move(next);
   m_pendingStatus.clear();
   m_pendingStatusError = false;
   setStatus(i18n::tr("settings.ai.saved"), false);
   syncAi();
+  return true;
+}
+
+bool SettingsDialog::commitAiInputs() {
+  // Apply every input's current text in one update: validation needs the complete address/key/model,
+  // so committing field-by-field would reject partially filled profiles.
+  return updateAi([this](luciole::ai::AiConfig& config) {
+    for (const auto& apply : m_aiInputAppliers) {
+      apply(config);
+    }
+  });
 }
 
 void SettingsDialog::syncAi() {
@@ -1099,6 +1178,9 @@ void SettingsDialog::syncAi() {
     show();
   }
 }
+#else
+void SettingsDialog::addAiPage() {}
+#endif
 
 void SettingsDialog::syncKeybinds() {
   for (auto& block : m_keybindBlocks) {

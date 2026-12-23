@@ -65,6 +65,7 @@ namespace {
         {i18n::tr("shortcuts.row.clear-selection"), luciole::keybindShortcutLabel(K::ClearSelection)},
         {i18n::tr("shortcuts.row.cycle-controls"), joinShortcuts({K::FocusNext, K::FocusPrevious}, " / ")},
         {i18n::tr("shortcuts.row.search-files"), luciole::keybindShortcutLabel(K::Search)},
+        {i18n::tr("shortcuts.row.open-ai"), luciole::keybindShortcutLabel(K::OpenAi)},
         {i18n::tr("shortcuts.row.icon-size"), joinShortcuts({K::ZoomIn, K::ZoomOut, K::ZoomReset}, " / ")},
     };
   }

@@ -40,7 +40,17 @@ alias_target('generated-headers', protocol_headers)
 
 gio = dependency('gio-2.0', version: '>=2.76')
 gio_unix = dependency('gio-unix-2.0', version: '>=2.76')
-curl = dependency('libcurl', version: '>=7.85')
+ai_enabled = get_option('ai').enabled()
+network_discovery_enabled = get_option('network_discovery').enabled()
+thumbnail_metadata_enabled = get_option('thumbnail_metadata').enabled()
+curl = dependency('libcurl', version: '>=7.85', required: ai_enabled or network_discovery_enabled)
+if not curl.found()
+  curl = declare_dependency()
+endif
+json = dependency('nlohmann_json', required: ai_enabled or thumbnail_metadata_enabled)
+if not json.found()
+  json = declare_dependency()
+endif
 xml = dependency('libxml-2.0', version: '>=2.9')
 gdk_pixbuf = dependency('gdk-pixbuf-2.0', version: '>=2.42')
 if not cpp.has_header('stb/stb_image_resize2.h')
@@ -53,6 +63,16 @@ xkbcommon = dependency('xkbcommon')
 if cpp.get_define('_LIBCPP_VERSION', prefix: '#include <version>') != ''
   add_project_arguments('-fexperimental-library', language: 'cpp')
   add_project_link_arguments('-lc++experimental', language: 'cpp')
+endif
+
+if ai_enabled
+  add_project_arguments('-DLUCIOLE_WITH_AI', language: 'cpp')
+endif
+if network_discovery_enabled
+  add_project_arguments('-DLUCIOLE_WITH_NETWORK_DISCOVERY', language: 'cpp')
+endif
+if thumbnail_metadata_enabled
+  add_project_arguments('-DLUCIOLE_WITH_THUMBNAIL_METADATA', language: 'cpp')
 endif
 
 # Recent GLib headers use __COUNTER__, which clang 23 rejects as a C2y extension under
@@ -211,22 +231,26 @@ config_dep = declare_dependency(link_with: config_lib, include_directories: src_
   dependencies: [model_dep, fs_dep, xkbcommon, noctalia_ui_dep],
 )
 
-ai_lib = static_library('luciole-ai',
-  files(
-    'src/ai/ai_chat.cpp',
-    'src/ai/ai_client.cpp',
-    'src/ai/ai_config.cpp',
-    'src/ai/ai_executor.cpp',
-    'src/ai/ai_prompt.cpp',
-    'src/ai/ai_safety_checker.cpp',
-    'src/ai/ai_script_parser.cpp',
-  ),
-  include_directories: src_inc,
-  dependencies: [config_dep, gio, curl, dependency('nlohmann_json'), dependency('threads'), noctalia_ui_dep],
-)
-ai_dep = declare_dependency(link_with: ai_lib, include_directories: src_inc,
-  dependencies: [config_dep, gio, curl, dependency('nlohmann_json'), dependency('threads'), noctalia_ui_dep],
-)
+if ai_enabled
+  ai_lib = static_library('luciole-ai',
+    files(
+      'src/ai/ai_attachments.cpp',
+      'src/ai/ai_chat.cpp',
+      'src/ai/ai_client.cpp',
+      'src/ai/ai_config.cpp',
+      'src/ai/ai_executor.cpp',
+      'src/ai/ai_prompt.cpp',
+      'src/ai/ai_safety_checker.cpp',
+    ),
+    include_directories: src_inc,
+    dependencies: [config_dep, gio, curl, json, dependency('threads'), noctalia_ui_dep],
+  )
+  ai_dep = declare_dependency(link_with: ai_lib, include_directories: src_inc,
+    dependencies: [config_dep, gio, curl, json, dependency('threads'), noctalia_ui_dep],
+  )
+else
+  ai_dep = declare_dependency()
+endif
 
 browser_lib = static_library('luciole-browser',
   files(
@@ -362,7 +386,7 @@ thumbnails_lib = static_library('luciole-thumbnails',
     'src/thumbnails/thumbnail_worker.cpp',
   ),
   include_directories: src_inc,
-  dependencies: [model_dep, fs_dep, imaging_dep, system_dep, noctalia_ui_dep, libpng, libarchive, xml, mpv, dependency('nlohmann_json')],
+  dependencies: [model_dep, fs_dep, imaging_dep, system_dep, noctalia_ui_dep, libpng, libarchive, xml, mpv, json],
 )
 thumbnails_dep = declare_dependency(link_with: thumbnails_lib, include_directories: src_inc,
   dependencies: [model_dep, fs_dep, imaging_dep, noctalia_ui_dep, mpv],
@@ -435,8 +459,6 @@ ui_lib = static_library('luciole-ui',
     'src/ui/controls/recursive_permission_editor.cpp',
     'src/ui/controls/selection_contour.cpp',
     'src/ui/controls/tooltip_presenter.cpp',
-    'src/ui/dialogs/ai_markdown.cpp',
-    'src/ui/dialogs/ai_panel_dialog.cpp',
     'src/ui/dialogs/archive_dialog.cpp',
     'src/ui/dialogs/batch_rename_dialog.cpp',
     'src/ui/dialogs/dialog_chrome.cpp',
@@ -446,7 +468,7 @@ ui_lib = static_library('luciole-ui',
     'src/ui/dialogs/smb_share_dialog.cpp',
     'src/ui/dialogs/settings_dialog.cpp',
     'src/ui/palette_file.cpp',
-  ),
+  ) + (ai_enabled ? files('src/ui/dialogs/ai_markdown.cpp', 'src/ui/dialogs/ai_panel_dialog.cpp') : []),
   include_directories: src_inc,
   dependencies: [model_dep, browser_dep, config_dep, operations_dep, thumbnails_dep, ai_dep, platform_dep, noctalia_ui_dep, tomlplusplus],
 )
@@ -474,7 +496,6 @@ app = executable('luciole',
     'src/app/main_loop.cpp',
     'src/app/page/about_controller.cpp',
     'src/app/page/active_popup.cpp',
-    'src/app/page/ai_controller.cpp',
     'src/app/page/application_chooser_controller.cpp',
     'src/app/page/archive_controller.cpp',
     'src/app/page/batch_rename_controller.cpp',
@@ -509,7 +530,7 @@ app = executable('luciole',
     'src/app/startup_trace.cpp',
     'src/app/workspace_application.cpp',
     'src/main.cpp',
-  ),
+  ) + (ai_enabled ? files('src/app/page/ai_controller.cpp') : []),
   build_info,
   build_revision,
   completions,

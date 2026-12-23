@@ -278,6 +278,11 @@ void Select::doLayout(Renderer& renderer) {
   float contentWidth =
       m_triggerLabel->width() + m_horizontalPadding * 2.0F + m_glyphSize + Style::spaceXs + leadingInset;
   float dropdownWidth = m_fixedWidth > 0.0F ? m_fixedWidth : std::max(minWidth(), contentWidth);
+  // An intrinsic (un-arranged) width must respect the configured maxWidth; otherwise a long selected option
+  // expands the select and squeezes its siblings in a horizontal row.
+  if (m_fixedWidth <= 0.0F && maxWidth() > 0.0F) {
+    dropdownWidth = std::min(dropdownWidth, std::max(minWidth(), maxWidth()));
+  }
 
   setSize(dropdownWidth, m_controlHeight);
 

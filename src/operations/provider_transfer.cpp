@@ -712,7 +712,9 @@ struct luciole::ProviderTransfer::State {
       if (staged) {
         struct stat current{};
         if (::fstatat(parent.get(), name.c_str(), &current, AT_SYMLINK_NOFOLLOW) == 0
-            && sameRenamedRevision(*staged, current, previous.has_value())) {
+            && sameRenamedRevision(
+                *staged, current, previous.has_value(), luciole::renameUpdatesDirectoryTimes(parent.get())
+            )) {
           node.publication = std::make_unique<struct stat>(current);
         }
       }

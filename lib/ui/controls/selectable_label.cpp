@@ -55,6 +55,9 @@ SelectableLabel::SelectableLabel() {
   setOnPress([this](const PointerData& pointer) {
     const auto index = indexAt(pointer);
     select(pointer.pressed ? index : m_anchor, index);
+    if (!pointer.pressed && m_autoCopyOnSelect) {
+      (void)copySelection();
+    }
   });
   setOnMotion([this](const PointerData& pointer) {
     if (pressed()) {
@@ -94,15 +97,32 @@ bool SelectableLabel::selectionKey(std::uint32_t sym, std::uint32_t modifiers) {
   }
   if (sym == XKB_KEY_a || sym == XKB_KEY_A) {
     select(0, m_layout->text().size());
-    return true;
-  }
-  if (sym == XKB_KEY_c || sym == XKB_KEY_C) {
-    if (auto* clipboard = Input::textClipboard(); clipboard && !selectedText().empty()) {
-      clipboard->setClipboardText(std::string(selectedText()));
+    if (m_autoCopyOnSelect) {
+      (void)copySelection();
     }
     return true;
   }
+  if (sym == XKB_KEY_c || sym == XKB_KEY_C) {
+    (void)copySelection();
+    return true;
+  }
   return false;
+}
+
+bool SelectableLabel::copySelection() {
+  const std::string_view selected = selectedText();
+  if (selected.empty()) {
+    return false;
+  }
+  auto* clipboard = Input::textClipboard();
+  if (clipboard == nullptr) {
+    return false;
+  }
+  clipboard->setClipboardText(std::string(selected));
+  if (m_onCopied) {
+    m_onCopied();
+  }
+  return true;
 }
 
 LayoutSize SelectableLabel::doMeasure(Renderer& renderer, const LayoutConstraints& constraints) {

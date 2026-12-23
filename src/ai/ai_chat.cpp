@@ -1,6 +1,5 @@
 #include "ai/ai_chat.h"
 
-#include "ai/ai_script_parser.h"
 #include "i18n/i18n.h"
 
 #include <algorithm>
@@ -8,6 +7,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <glib.h>
 #include <nlohmann/json.hpp>
 #include <optional>
 #include <string>
@@ -29,6 +29,16 @@ namespace luciole::ai {
       return text;
     }
 
+    std::string sanitizedUtf8(std::string_view text) {
+      if (g_utf8_validate(text.data(), static_cast<gssize>(text.size()), nullptr)) {
+        return std::string(text);
+      }
+      gchar* valid = g_utf8_make_valid(text.data(), static_cast<gssize>(text.size()));
+      std::string result = valid != nullptr ? std::string(valid) : std::string();
+      g_free(valid);
+      return result;
+    }
+
     std::string lower(std::string value) {
       std::ranges::transform(value, value.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
       return value;
@@ -39,16 +49,6 @@ namespace luciole::ai {
         const auto found = object.find(key);
         if (found != object.end() && found->is_string()) {
           return found->get<std::string>();
-        }
-      }
-      return std::nullopt;
-    }
-
-    std::optional<bool> jsonBool(const Json& object, std::initializer_list<const char*> keys) {
-      for (const char* key : keys) {
-        const auto found = object.find(key);
-        if (found != object.end() && found->is_boolean()) {
-          return found->get<bool>();
         }
       }
       return std::nullopt;
@@ -84,11 +84,8 @@ namespace luciole::ai {
       return fallback;
     }
 
-    std::optional<std::string> firstJsonObject(std::string_view text) {
-      const auto start = text.find('{');
-      if (start == std::string_view::npos) {
-        return std::nullopt;
-      }
+    // Extracts the balanced JSON object or array starting at `start` (which must be '{' or '[').
+    std::optional<std::string> balancedContainer(std::string_view text, std::size_t start) {
       int depth = 0;
       bool inString = false;
       bool escaped = false;
@@ -106,9 +103,9 @@ namespace luciole::ai {
         }
         if (c == '"') {
           inString = true;
-        } else if (c == '{') {
+        } else if (c == '{' || c == '[') {
           ++depth;
-        } else if (c == '}') {
+        } else if (c == '}' || c == ']') {
           --depth;
           if (depth == 0) {
             return std::string(text.substr(start, index - start + 1));
@@ -220,25 +217,50 @@ namespace luciole::ai {
       return std::nullopt;
     }
 
-    std::expected<AiAction, std::string> fromObject(const Json& object) {
+    std::optional<std::string> normalizeLanguage(const std::string& raw) {
+      std::string value = lower(std::string(trimView(raw)));
+      if (value.empty() || value == "bash" || value == "sh" || value == "shell" || value == "zsh") {
+        return "bash";
+      }
+      if (value == "python" || value == "python3" || value == "py") {
+        return "python";
+      }
+      return std::nullopt;
+    }
+
+    std::string normalizeRisk(const std::string& raw) {
+      std::string value = lower(std::string(trimView(raw)));
+      if (value == "low" || value == "medium" || value == "high") {
+        return value;
+      }
+      return "medium";
+    }
+
+    std::expected<AiAction, std::string> fromObject(const Json& object, bool allowReply) {
+      const auto rejectReply = [&] -> std::expected<AiAction, std::string> {
+        return std::unexpected(i18n::tr("ai.error.reply-not-alone"));
+      };
       AiAction action;
       auto type = jsonString(object, {"type", "action"});
-      const bool hasScript = object.contains("script") && object["script"].is_string();
       if (!type) {
-        if (hasScript) {
-          type = "script";
-        } else if (object.contains("path")) {
+        if (object.contains("path")) {
           return std::unexpected(i18n::tr("ai.error.unknown-action", "type", std::string("?")));
-        } else if (const auto content = jsonString(object, {"content", "message", "text"})) {
+        }
+        if (const auto content = jsonString(object, {"content", "message", "text"})) {
+          if (!allowReply) {
+            return rejectReply();
+          }
           action.kind = AiActionKind::Reply;
           action.content = *content;
           return action;
-        } else {
-          return std::unexpected(i18n::tr("ai.error.missing-content"));
         }
+        return std::unexpected(i18n::tr("ai.error.missing-content"));
       }
       const std::string kind = lower(std::string(trimView(*type)));
       if (kind == "reply" || kind == "message" || kind == "chat") {
+        if (!allowReply) {
+          return rejectReply();
+        }
         const auto content = jsonString(object, {"content", "message", "text"});
         if (!content) {
           return std::unexpected(i18n::tr("ai.error.missing-content"));
@@ -279,46 +301,135 @@ namespace luciole::ai {
         action.path = std::string(trimView(*path));
         return action;
       }
-      if (kind == "script" || kind == "run_script" || kind == "execute") {
-        auto parsed = parseAiScriptResponse(object.dump());
-        if (!parsed) {
-          return std::unexpected(parsed.error());
+      if (kind == "delete_file" || kind == "delete" || kind == "remove" || kind == "rm") {
+        const auto path = jsonString(object, {"path", "file", "filename"});
+        if (!path || trimView(*path).empty()) {
+          return std::unexpected(i18n::tr("ai.error.missing-path"));
         }
-        action.kind = AiActionKind::Script;
-        action.script = std::move(*parsed);
-        action.dryRun = jsonBool(object, {"dry_run", "dryRun", "dry-run"}).value_or(false);
+        action.kind = AiActionKind::DeleteFile;
+        action.path = std::string(trimView(*path));
+        return action;
+      }
+      if (kind == "run_script" || kind == "script" || kind == "run" || kind == "execute") {
+        const auto languageRaw = jsonString(object, {"language", "lang", "interpreter"});
+        std::string language = "bash";
+        if (languageRaw) {
+          const auto normalized = normalizeLanguage(*languageRaw);
+          if (!normalized) {
+            return std::unexpected(i18n::tr("ai.error.unsupported-language", "language", *languageRaw));
+          }
+          language = *normalized;
+        }
+        const auto scriptText = jsonString(object, {"script", "code", "source"});
+        if (!scriptText) {
+          return std::unexpected(i18n::tr("ai.error.missing-script"));
+        }
+        if (trimView(*scriptText).empty()) {
+          return std::unexpected(i18n::tr("ai.error.empty-script"));
+        }
+        action.kind = AiActionKind::RunScript;
+        action.script.language = language;
+        action.script.script = *scriptText;
+        action.script.explanation = jsonString(object, {"explanation", "description"}).value_or("");
+        action.script.riskLevel =
+            normalizeRisk(jsonString(object, {"risk", "risk_level", "riskLevel"}).value_or("medium"));
         return action;
       }
       return std::unexpected(i18n::tr("ai.error.unknown-action", "type", *type));
     }
+
+    std::expected<std::vector<AiAction>, std::string> parseArray(const Json& array) {
+      if (array.empty()) {
+        return std::unexpected(i18n::tr("ai.error.empty-response"));
+      }
+      if (array.size() > kMaxActionsPerBatch) {
+        return std::unexpected(i18n::tr("ai.error.too-many-actions", "limit", static_cast<long>(kMaxActionsPerBatch)));
+      }
+      std::vector<AiAction> actions;
+      actions.reserve(array.size());
+      for (std::size_t index = 0; index < array.size(); ++index) {
+        if (!array[index].is_object()) {
+          return std::unexpected(
+              i18n::tr(
+                  "ai.error.batch-item", "index", static_cast<long>(index + 1), "detail",
+                  i18n::tr("ai.error.invalid-action")
+              )
+          );
+        }
+        auto action = fromObject(array[index], false);
+        if (!action) {
+          return std::unexpected(
+              i18n::tr("ai.error.batch-item", "index", static_cast<long>(index + 1), "detail", action.error())
+          );
+        }
+        actions.push_back(std::move(*action));
+      }
+      return actions;
+    }
+
+    std::expected<std::vector<AiAction>, std::string> fromJson(Json parsed) {
+      if (parsed.is_array()) {
+        return parseArray(parsed);
+      }
+      if (!parsed.is_object()) {
+        return std::unexpected(i18n::tr("ai.error.invalid-action"));
+      }
+      const auto type = jsonString(parsed, {"type", "action"});
+      if (!type && parsed.contains("actions")) {
+        const auto& actions = parsed.at("actions");
+        if (!actions.is_array()) {
+          return std::unexpected(i18n::tr("ai.error.invalid-action"));
+        }
+        return parseArray(actions);
+      }
+      auto action = fromObject(parsed, true);
+      if (!action) {
+        return std::unexpected(action.error());
+      }
+      std::vector<AiAction> actions;
+      actions.push_back(std::move(*action));
+      return actions;
+    }
+
+    std::optional<Json> parseContainer(std::string_view text) {
+      Json parsed = Json::parse(text, nullptr, false);
+      if (parsed.is_discarded() || (!parsed.is_object() && !parsed.is_array())) {
+        return std::nullopt;
+      }
+      return parsed;
+    }
   } // namespace
 
-  std::expected<AiAction, std::string> parseAiAction(std::string_view response) {
+  std::expected<std::vector<AiAction>, std::string> parseAiActions(std::string_view response) {
     const std::string_view trimmed = trimView(response);
     if (trimmed.empty()) {
       return std::unexpected(i18n::tr("ai.error.empty-response"));
     }
-    const auto parseObject = [&](const std::string& text) -> std::optional<Json> {
-      Json parsed = Json::parse(text, nullptr, false);
-      if (parsed.is_discarded() || !parsed.is_object()) {
-        return std::nullopt;
-      }
-      return parsed;
-    };
-    if (auto parsed = parseObject(std::string(trimmed))) {
-      return fromObject(*parsed);
+    if (auto parsed = parseContainer(trimmed)) {
+      return fromJson(std::move(*parsed));
     }
     if (const auto body = fencedJsonBody(trimmed)) {
-      if (auto parsed = parseObject(std::string(trimView(*body)))) {
-        return fromObject(*parsed);
+      if (auto parsed = parseContainer(trimView(*body))) {
+        return fromJson(std::move(*parsed));
       }
     }
-    if (const auto embedded = firstJsonObject(trimmed)) {
-      if (auto parsed = parseObject(*embedded)) {
-        const bool looksAction = parsed->contains("type") || parsed->contains("action") || parsed->contains("script");
-        if (looksAction) {
-          return fromObject(*parsed);
-        }
+    for (std::size_t index = 0; index < trimmed.size(); ++index) {
+      if (trimmed[index] != '{' && trimmed[index] != '[') {
+        continue;
+      }
+      const auto container = balancedContainer(trimmed, index);
+      if (!container) {
+        continue;
+      }
+      auto parsed = parseContainer(*container);
+      if (!parsed) {
+        continue;
+      }
+      const bool looksAction = parsed->is_array()
+          || (parsed->is_object()
+              && (parsed->contains("type") || parsed->contains("action") || parsed->contains("actions")));
+      if (looksAction) {
+        return fromJson(std::move(*parsed));
       }
     }
     // A reply object whose content quotes were not escaped still has a recognizable shape; only its
@@ -330,7 +441,7 @@ namespace luciole::ai {
           AiAction reply;
           reply.kind = AiActionKind::Reply;
           reply.content = *content;
-          return reply;
+          return std::vector<AiAction>{std::move(reply)};
         }
       }
     }
@@ -338,10 +449,10 @@ namespace luciole::ai {
     AiAction reply;
     reply.kind = AiActionKind::Reply;
     reply.content = std::string(trimmed);
-    return reply;
+    return std::vector<AiAction>{std::move(reply)};
   }
 
-  std::string resolveAiPath(const std::string& currentDirectory, std::string_view path) {
+  std::optional<std::string> confineAiPath(const std::string& currentDirectory, std::string_view path) {
     std::string cleaned(trimView(path));
     if (cleaned == "~" || cleaned.starts_with("~/")) {
       const char* home = std::getenv("HOME");
@@ -349,11 +460,28 @@ namespace luciole::ai {
         cleaned = std::string(home) + cleaned.substr(1);
       }
     }
+    std::error_code ec;
+    const auto base =
+        std::filesystem::weakly_canonical(std::filesystem::absolute(std::filesystem::path(currentDirectory), ec), ec);
+    if (ec) {
+      return std::nullopt;
+    }
     std::filesystem::path resolved(cleaned);
     if (resolved.is_relative()) {
       resolved = std::filesystem::path(currentDirectory) / resolved;
     }
-    return resolved.lexically_normal().generic_string();
+    const auto canonical = std::filesystem::weakly_canonical(resolved.lexically_normal(), ec);
+    if (ec) {
+      return std::nullopt;
+    }
+    auto basePart = base.begin();
+    auto targetPart = canonical.begin();
+    for (; basePart != base.end(); ++basePart, ++targetPart) {
+      if (targetPart == canonical.end() || *basePart != *targetPart) {
+        return std::nullopt;
+      }
+    }
+    return canonical.generic_string();
   }
 
   AiFileResult readAiFile(const std::string& path, std::size_t maxBytes) {
@@ -380,36 +508,25 @@ namespace luciole::ai {
     if (content.contains('\0')) {
       return {.ok = false, .text = i18n::tr("ai.tool.error-binary")};
     }
-    if (size > maxBytes) {
+    const bool truncated = size > maxBytes;
+    if (truncated) {
+      // The byte limit can split a multi-byte UTF-8 character; drop up to three trailing bytes.
+      std::size_t dropped = 0;
+      while (!content.empty()
+             && dropped < 3
+             && !g_utf8_validate(content.data(), static_cast<gssize>(content.size()), nullptr)) {
+        content.pop_back();
+        ++dropped;
+      }
+    }
+    if (!g_utf8_validate(content.data(), static_cast<gssize>(content.size()), nullptr)) {
+      return {.ok = false, .text = i18n::tr("ai.tool.error-encoding")};
+    }
+    if (truncated) {
       content += '\n';
       content += i18n::tr("ai.tool.truncated", "bytes", static_cast<long>(maxBytes));
     }
     return {.ok = true, .text = std::move(content)};
-  }
-
-  AiFileResult writeAiFile(const std::string& path, std::string_view content) {
-    std::error_code ec;
-    const std::filesystem::path target(path);
-    if (std::filesystem::is_directory(target, ec)) {
-      return {.ok = false, .text = i18n::tr("ai.tool.error-not-file")};
-    }
-    const auto parent = target.parent_path();
-    if (!parent.empty()) {
-      std::filesystem::create_directories(parent, ec);
-      if (ec) {
-        return {.ok = false, .text = i18n::tr("ai.tool.error-io")};
-      }
-    }
-    std::ofstream out(target, std::ios::binary | std::ios::trunc);
-    if (!out) {
-      return {.ok = false, .text = i18n::tr("ai.tool.error-io")};
-    }
-    out.write(content.data(), static_cast<std::streamsize>(content.size()));
-    out.flush();
-    if (!out) {
-      return {.ok = false, .text = i18n::tr("ai.tool.error-io")};
-    }
-    return {.ok = true, .text = {}};
   }
 
   AiFileResult listAiDirectory(const std::string& path, std::size_t maxEntries) {
@@ -425,7 +542,7 @@ namespace luciole::ai {
     for (std::filesystem::directory_iterator it(target, ec), end; !ec && it != end; it.increment(ec)) {
       std::error_code entryEc;
       const bool directory = it->is_directory(entryEc);
-      std::string name = it->path().filename().string();
+      std::string name = sanitizedUtf8(it->path().filename().string());
       if (directory) {
         name += '/';
       }

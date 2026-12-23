@@ -43,12 +43,15 @@ namespace luciole {
       return result;
     }
     void validate(const struct stat& original, const struct stat& actual) const { require(expected(original), actual); }
-    void renamed(const struct stat& original, const struct stat& actual, bool exchanged = false) {
+    void renamed(
+        const struct stat& original, const struct stat& actual, bool exchanged = false,
+        bool directoryTimesUpdated = false
+    ) {
       const auto guard = lock();
       if (!m_known.contains({original.st_dev, original.st_ino})) {
         capture(original);
       }
-      if (!sameRenamedRevision(expected(original), actual, exchanged)) {
+      if (!sameRenamedRevision(expected(original), actual, exchanged, directoryTimesUpdated)) {
         throwFileError(FileErrorKind::Changed, i18n::tr("jobs.history.aliases-changed"));
       }
       m_known[{actual.st_dev, actual.st_ino}] = actual;

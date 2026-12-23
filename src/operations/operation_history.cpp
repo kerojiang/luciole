@@ -543,7 +543,7 @@ void luciole::OperationHistory::published(
           checkedFd(::open(publication->destination.parent()->nativePath()->c_str(), O_PATH | O_DIRECTORY | O_CLOEXEC));
       const auto current = transfer::info(parent.get(), proof.name);
       if (S_ISDIR(native->st_mode)) {
-        if (!sameRenamedRevision(*native, current, exchanged)) {
+        if (!sameRenamedRevision(*native, current, exchanged, renameUpdatesDirectoryTimes(parent.get()))) {
           throwFileError(FileErrorKind::Changed, i18n::tr("jobs.history.published-changed"));
         }
       } else {

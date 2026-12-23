@@ -8,10 +8,13 @@
 #include <cmath>
 #include <format>
 #include <map>
+#if LUCIOLE_WITH_THUMBNAIL_METADATA
 #include <nlohmann/json.hpp>
+#endif
 #include <optional>
 #include <utility>
 
+#if LUCIOLE_WITH_THUMBNAIL_METADATA
 namespace {
   using Json = nlohmann::json;
   using luciole::MetadataFields;
@@ -251,3 +254,7 @@ luciole::MetadataFields luciole::parsePdfMetadata(std::string_view data) {
   }
   return fields;
 }
+#else
+luciole::MetadataFields luciole::parseMediaMetadata(std::string_view /*data*/) { return {}; }
+luciole::MetadataFields luciole::parsePdfMetadata(std::string_view /*data*/) { return {}; }
+#endif

@@ -1,8 +1,10 @@
 #include "ai/ai_client.h"
 #include "test_check.h"
 
+#include <nlohmann/json.hpp>
 #include <print>
 #include <string>
+#include <vector>
 
 namespace {
   using luciole::ai::AiClient;
@@ -52,11 +54,171 @@ namespace {
       TEST_CHECK(AiClient::validateConfig(local).empty());
     }
   }
+  void testBuildChatRequestBody() {
+    AiConfig config = localConfig();
+    config.model = "vision-model";
+
+    const luciole::ai::AiMessage plain{.role = "user", .content = "hello", .attachments = {}};
+    const auto textOnly = nlohmann::json::parse(luciole::ai::buildAiChatRequestBody(config, "system prompt", {plain}));
+    TEST_CHECK(textOnly["model"] == "vision-model");
+    TEST_CHECK(textOnly["stream"] == false);
+    TEST_CHECK(textOnly["messages"].size() == 2);
+    TEST_CHECK(textOnly["messages"][0]["role"] == "system");
+    TEST_CHECK(textOnly["messages"][1]["role"] == "user");
+    TEST_CHECK(textOnly["messages"][1]["content"].is_string());
+    TEST_CHECK(textOnly["messages"][1]["content"] == "hello");
+
+    const luciole::ai::AiMessage withFiles{
+        .role = "user",
+        .content = "describe these",
+        .attachments = {
+            {.kind = luciole::ai::AiAttachmentKind::Image, .name = "clip.png", .mimeType = "image/png", .data = "QUJD"},
+            {.kind = luciole::ai::AiAttachmentKind::Text,
+             .name = "notes.txt",
+             .mimeType = "text/plain",
+             .data = "line1\nline2"},
+        },
+    };
+    const auto attached = nlohmann::json::parse(luciole::ai::buildAiChatRequestBody(config, {}, {withFiles}));
+    TEST_CHECK(attached["messages"].size() == 1);
+    const auto& content = attached["messages"][0]["content"];
+    TEST_CHECK(content.is_array());
+    TEST_CHECK(content.size() == 2);
+    TEST_CHECK(content[0]["type"] == "text");
+    const std::string combined = content[0]["text"].get<std::string>();
+    TEST_CHECK(combined.contains("describe these"));
+    TEST_CHECK(combined.contains("[附件: notes.txt]"));
+    TEST_CHECK(combined.contains("line1\nline2"));
+    TEST_CHECK(content[1]["type"] == "image_url");
+    TEST_CHECK(content[1]["image_url"]["url"] == "data:image/png;base64,QUJD");
+
+    // Text-only attachments keep a plain string content so every backend accepts the message.
+    const luciole::ai::AiMessage textAttachment{
+        .role = "user",
+        .content = "summarize",
+        .attachments = {
+            {.kind = luciole::ai::AiAttachmentKind::Text, .name = "a.txt", .mimeType = "text/plain", .data = "body"}
+        },
+    };
+    const auto textFileOnly = nlohmann::json::parse(luciole::ai::buildAiChatRequestBody(config, {}, {textAttachment}));
+    TEST_CHECK(textFileOnly["messages"][0]["content"].is_string());
+    const std::string merged = textFileOnly["messages"][0]["content"].get<std::string>();
+    TEST_CHECK(merged.contains("summarize"));
+    TEST_CHECK(merged.contains("[附件: a.txt]"));
+    TEST_CHECK(merged.contains("body"));
+
+    // An image without any text still sends an array with just the image part.
+    const luciole::ai::AiMessage imageOnly{
+        .role = "user",
+        .content = "",
+        .attachments = {
+            {.kind = luciole::ai::AiAttachmentKind::Image, .name = "only.png", .mimeType = "image/png", .data = "QUJD"}
+        },
+    };
+    const auto imageOnlyRequest = nlohmann::json::parse(luciole::ai::buildAiChatRequestBody(config, {}, {imageOnly}));
+    const auto& imageParts = imageOnlyRequest["messages"][0]["content"];
+    TEST_CHECK(imageParts.is_array());
+    TEST_CHECK(imageParts.size() == 1);
+    TEST_CHECK(imageParts[0]["type"] == "image_url");
+  }
+
+  void testValidationAndRequestEdges() {
+    AiConfig config = localConfig();
+    config.baseUrl = "https://api.example.com/v1";
+    config.apiKey = "   ";
+    TEST_CHECK(contains(AiClient::validateConfig(config), "API key"));
+    config.apiKey = " \tsk-ok\n ";
+    TEST_CHECK(AiClient::validateConfig(config).empty());
+
+    config.model = "\t\n";
+    TEST_CHECK(contains(AiClient::validateConfig(config), "model"));
+    config = localConfig();
+    config.baseUrl = " \t ";
+    TEST_CHECK(contains(AiClient::validateConfig(config), "base_url"));
+
+    // Only exact loopback hosts skip the API key; lookalike hosts still require one.
+    for (const char* url : {"http://localhost/v1", "https://[::1]:8443/v1", "HTTP://LOCALHOST:123"}) {
+      AiConfig local = localConfig();
+      local.baseUrl = url;
+      local.apiKey = "  ";
+      TEST_CHECK(AiClient::validateConfig(local).empty());
+    }
+    for (const char* url :
+         {"http://localhost.evil.com/v1", "http://127.0.0.1.evil.com/v1", "http://127.0.0.2/v1",
+          "http://localhost@evil.com/v1", "http://[::1]evil.com/v1"}) {
+      AiConfig remote = localConfig();
+      remote.baseUrl = url;
+      remote.apiKey = "   ";
+      TEST_CHECK(contains(AiClient::validateConfig(remote), "API key"));
+    }
+
+    AiConfig requestConfig = localConfig();
+    requestConfig.model = "  padded-model  ";
+    const auto empty = nlohmann::json::parse(luciole::ai::buildAiChatRequestBody(requestConfig, "", {}));
+    TEST_CHECK(empty["model"] == "padded-model");
+    TEST_CHECK(empty["messages"].is_array() && empty["messages"].empty());
+    TEST_CHECK(!empty.contains("apiKey") && !empty.contains("api_key"));
+
+    const std::string invalid = std::string("bad") + "\xff\xfe" + "text";
+    const luciole::ai::AiMessage broken{
+        .role = "user",
+        .content = invalid,
+        .attachments = {{
+            .kind = luciole::ai::AiAttachmentKind::Text,
+            .name = std::string("f") + "\xff" + ".txt",
+            .mimeType = "text/plain",
+            .data = "body",
+        }},
+    };
+    luciole::ai::AiMessage mixed{
+        .role = "user",
+        .content = "see these",
+        .attachments = {
+            {.kind = luciole::ai::AiAttachmentKind::Text, .name = "a.txt", .mimeType = "text/plain", .data = "t1"},
+            {.kind = luciole::ai::AiAttachmentKind::Image, .name = "one.png", .mimeType = "image/png", .data = "QQ=="},
+            {.kind = luciole::ai::AiAttachmentKind::Image,
+             .name = "two.webp",
+             .mimeType = "image/webp",
+             .data = "Qg=="},
+        },
+    };
+    const std::string raw = luciole::ai::buildAiChatRequestBody(requestConfig, "system", {broken, std::move(mixed)});
+    const auto parsed = nlohmann::json::parse(raw);
+    const auto& system = parsed["messages"][0];
+    TEST_CHECK(system["role"] == "system" && system["content"] == "system");
+    const auto& brokenContent = parsed["messages"][1]["content"].get<std::string>();
+    TEST_CHECK(brokenContent.contains("[附件: f"));
+    TEST_CHECK(brokenContent.contains(".txt]"));
+    TEST_CHECK(brokenContent.contains("body"));
+    const auto& parts = parsed["messages"][2]["content"];
+    TEST_CHECK(parts.is_array() && parts.size() == 3);
+    TEST_CHECK(parts[0]["type"] == "text");
+    const std::string mixedText = parts[0]["text"].get<std::string>();
+    TEST_CHECK(mixedText.starts_with("see these"));
+    TEST_CHECK(mixedText.contains("[附件: a.txt]"));
+    TEST_CHECK(parts[1]["image_url"]["url"] == "data:image/png;base64,QQ==");
+    TEST_CHECK(parts[2]["image_url"]["url"] == "data:image/webp;base64,Qg==");
+
+    const luciole::ai::AiMessage noDataImage{
+        .role = "user",
+        .content = "",
+        .attachments = {
+            {.kind = luciole::ai::AiAttachmentKind::Image, .name = "empty.gif", .mimeType = "image/gif", .data = {}}
+        },
+    };
+    const auto emptyImage =
+        nlohmann::json::parse(luciole::ai::buildAiChatRequestBody(requestConfig, {}, {noDataImage}));
+    TEST_CHECK(emptyImage["messages"][0]["content"].is_array());
+    TEST_CHECK(emptyImage["messages"][0]["content"].size() == 1);
+    TEST_CHECK(emptyImage["messages"][0]["content"][0]["image_url"]["url"] == "data:image/gif;base64,");
+  }
 } // namespace
 
 int main() {
   try {
     testValidateConfig();
+    testBuildChatRequestBody();
+    testValidationAndRequestEdges();
     std::println("ai client checks passed");
     return 0;
   } catch (const std::exception& error) {

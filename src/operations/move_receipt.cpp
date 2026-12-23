@@ -771,7 +771,9 @@ luciole::MoveReplayResult luciole::MoveReceipt::reverseImpl(
       result.outcome = TransferOutcome::Moved;
       result.destination = effect->m_source;
       const auto current = statFd(effect->m_identity->item.get());
-      m_revisions->renamed(expected, current);
+      m_revisions->renamed(
+          expected, current, false, luciole::renameUpdatesDirectoryTimes(effect->m_identity->item.get())
+      );
       if (!sameFileRevision(current, namedStamp(to.get(), effect->m_source))) {
         throwFileError(FileErrorKind::Changed, i18n::tr("transfer.move-undo.item-changed"));
       }

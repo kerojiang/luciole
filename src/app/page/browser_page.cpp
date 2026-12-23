@@ -1597,6 +1597,15 @@ bool BrowserPage::windowKey(const KeyboardEvent& event) {
   if (dispatchShortcut(event, {Action::Settings, Action::KeyboardShortcuts})) {
     return true;
   }
+#if LUCIOLE_WITH_AI
+  if (!event.repeat
+      && !choosing()
+      && aiEnabled()
+      && luciole::keybindMatches(luciole::KeybindCommand::OpenAi, event.sym, event.modifiers)) {
+    openAiPanel({});
+    return true;
+  }
+#endif
   if (luciole::shortcutMatches(Action::EditLocation, event.sym, event.modifiers) && m_locationBar.hasLocationInput()) {
     dispatchAction(Action::EditLocation);
     return true;
@@ -1970,7 +1979,7 @@ void BrowserPage::runAction(
       {Action::RunProgram, [](BrowserPage& page, const Call& call) { page.m_programs.run(call.request, false); }},
       {Action::RunInTerminal, [](BrowserPage& page, const Call& call) { page.m_programs.run(call.request, true); }},
       {Action::Scripts, [](BrowserPage& page, const Call&) {
-        page.m_submenus.open(luciole::ActionRegistry::menuId(Action::Scripts), false);
+         page.m_submenus.open(luciole::ActionRegistry::menuId(Action::Scripts), false);
       }},
       {Action::Undo, [](BrowserPage& page, const Call&) { (void)page.m_hub.replayHistory(page.m_workspaceId, false); }},
       {Action::Redo, [](BrowserPage& page, const Call&) { (void)page.m_hub.replayHistory(page.m_workspaceId, true); }},
@@ -1978,30 +1987,36 @@ void BrowserPage::runAction(
       {Action::TargetTerminal,
        [](BrowserPage& page, const Call& call) { page.openTerminal(call.targets.front().location()); }},
       {Action::OpenAdmin, [](BrowserPage& page, const Call& call) {
-        if (const auto target = call.targets.front().location().administratorLocation()) { page.browser().open(*target); }
+         if (const auto target = call.targets.front().location().administratorLocation()) {
+           page.browser().open(*target);
+         }
       }},
       {Action::OpenCurrentAdmin, [](BrowserPage& page, const Call& call) {
-        if (const auto target = call.request.folder->administratorLocation()) { page.browser().open(*target); }
+         if (const auto target = call.request.folder->administratorLocation()) {
+           page.browser().open(*target);
+         }
       }},
       {Action::LeaveAdmin, [](BrowserPage& page, const Call& call) {
-        if (const auto target = call.request.folder->unprivilegedLocation()) { page.browser().open(*target); }
+         if (const auto target = call.request.folder->unprivilegedLocation()) {
+           page.browser().open(*target);
+         }
       }},
       {Action::DiskUsage,
        [](BrowserPage& page, const Call& call) { page.m_diskUsageController.open(*call.request.folder); }},
       {Action::NewTab, [](BrowserPage& page, const Call&) {
-        page.requestWorkspace(WorkspaceCommand::NewTab, std::nullopt, std::nullopt);
+         page.requestWorkspace(WorkspaceCommand::NewTab, std::nullopt, std::nullopt);
       }},
       {Action::NewWindow, [](BrowserPage& page, const Call&) {
-        page.requestWorkspace(WorkspaceCommand::NewWindow, std::nullopt, std::nullopt);
+         page.requestWorkspace(WorkspaceCommand::NewWindow, std::nullopt, std::nullopt);
       }},
       {Action::SplitView, [](BrowserPage& page, const Call&) {
-        page.requestWorkspace(WorkspaceCommand::Split, std::nullopt, std::nullopt);
+         page.requestWorkspace(WorkspaceCommand::Split, std::nullopt, std::nullopt);
       }},
       {Action::CloseWindow, [](BrowserPage& page, const Call&) {
-        page.requestWorkspace(WorkspaceCommand::CloseWindow, std::nullopt, std::nullopt);
+         page.requestWorkspace(WorkspaceCommand::CloseWindow, std::nullopt, std::nullopt);
       }},
       {Action::ClosePane, [](BrowserPage& page, const Call&) {
-        page.requestWorkspace(WorkspaceCommand::ClosePane, std::nullopt, std::nullopt);
+         page.requestWorkspace(WorkspaceCommand::ClosePane, std::nullopt, std::nullopt);
       }},
       {Action::KeyboardShortcuts, [](BrowserPage& page, const Call&) { page.m_shortcutsController.open(); }},
   });
@@ -3481,10 +3496,17 @@ std::unique_ptr<Flex> BrowserPage::buildToolbar() {
            .glyph = "sparkles",
            .glyphSize = Style::baseGlyphSize,
            .variant = ButtonVariant::Ghost,
-           .tooltip = i18n::tr("ai.dialog.title"),
+#if LUCIOLE_WITH_AI
+           .tooltip = luciole::shortcutTooltip(i18n::tr("ai.dialog.title"), luciole::KeybindCommand::OpenAi),
            .visible = aiEnabled(),
            .participatesInLayout = aiEnabled(),
-           .onClick = [this] { openAiPanel({}); }}
+           .onClick = [this] { openAiPanel({}); }
+#else
+           .visible = false,
+           .participatesInLayout = false,
+           .onClick = [] {}
+#endif
+           }
       ),
       ui::segmented(
           {.out = &m_viewSwitch,
@@ -3756,6 +3778,7 @@ bool BrowserPage::hasOtherPane() const { return m_hasOther && m_hasOther(); }
 
 bool BrowserPage::choosing() const { return static_cast<bool>(m_chooser.open); }
 
+#if LUCIOLE_WITH_AI
 bool BrowserPage::aiEnabled() const { return m_aiController.enabled(); }
 
 luciole::ai::AiConfig BrowserPage::aiConfig() const { return m_aiController.config(); }
@@ -3765,6 +3788,9 @@ bool BrowserPage::saveAiConfig(const luciole::ai::AiConfig& config, std::string&
 }
 
 void BrowserPage::openAiPanel(std::string instruction) { m_aiController.open(instruction); }
+#else
+bool BrowserPage::aiEnabled() const { return false; }
+#endif
 
 bool BrowserPage::smbShareAvailable() const { return m_smbShareController.available(); }
 

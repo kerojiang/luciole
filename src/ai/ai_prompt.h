@@ -1,5 +1,6 @@
 #pragma once
 
+#include "ai/ai_chat.h"
 #include "ai/ai_types.h"
 
 #include <string>

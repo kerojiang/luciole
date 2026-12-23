@@ -163,13 +163,21 @@ int luciole::renameExchange(int fromDir, const char* from, int toDir, const char
   return static_cast<int>(::syscall(SYS_renameat2, fromDir, from, toDir, to, RENAME_EXCHANGE));
 }
 
-bool luciole::sameRenamedRevision(const struct stat& before, const struct stat& after, bool exchanged) {
+bool luciole::sameRenamedRevision(
+    const struct stat& before, const struct stat& after, bool exchanged, bool directoryTimesUpdated
+) {
   auto expected = before;
   expected.st_ctim = after.st_ctim;
-  if (exchanged && S_ISDIR(before.st_mode)) {
+  if ((exchanged || directoryTimesUpdated) && S_ISDIR(before.st_mode)) {
     expected.st_mtim = after.st_mtim;
   }
   return sameFileRevision(expected, after);
+}
+
+bool luciole::renameUpdatesDirectoryTimes(int fd) {
+  struct statfs filesystem{};
+  return ::fstatfs(fd, &filesystem) == 0
+      && filesystem.f_type == static_cast<decltype(filesystem.f_type)>(F2FS_SUPER_MAGIC);
 }
 
 void luciole::raiseFileDescriptorLimit() {

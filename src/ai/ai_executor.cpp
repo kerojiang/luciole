@@ -7,7 +7,6 @@
 #include <array>
 #include <cerrno>
 #include <chrono>
-#include <csignal>
 #include <cstddef>
 #include <cstdio>
 #include <cstdlib>
@@ -30,80 +29,15 @@ namespace luciole::ai {
     constexpr std::size_t kMaxOutputBytes = 512 * 1024;
     constexpr int kPollIntervalMs = 20;
 
-    const char* kDryRunPrelude = R"LUCIOLE(
-# Luciole AI dry-run: mutating commands only report what they would do.
-__luciole_dry() { printf 'Would %s\n' "$*"; }
-mv() { __luciole_dry "move:" "$@"; }
-cp() { __luciole_dry "copy:" "$@"; }
-mkdir() { __luciole_dry "create directory:" "$@"; }
-rmdir() { __luciole_dry "remove directory:" "$@"; }
-rm() { __luciole_dry "remove:" "$@"; }
-touch() { __luciole_dry "touch:" "$@"; }
-chmod() { __luciole_dry "change permissions:" "$@"; }
-chown() { __luciole_dry "change owner:" "$@"; }
-chgrp() { __luciole_dry "change group:" "$@"; }
-ln() { __luciole_dry "link:" "$@"; }
-install() { __luciole_dry "install:" "$@"; }
-truncate() { __luciole_dry "truncate:" "$@"; }
-dd() { __luciole_dry "dd:" "$@"; }
-rsync() { __luciole_dry "rsync:" "$@"; }
-tee() { __luciole_dry "write:" "$@"; cat > /dev/null; }
-sed() {
-  for __luciole_a in "$@"; do
-    case "$__luciole_a" in -i|-i*|--in-place*) __luciole_dry "edit in place:" "$@"; return 0;; esac
-  done
-  command sed "$@"
-}
-find() {
-  for __luciole_a in "$@"; do
-    case "$__luciole_a" in -delete|-exec|-execdir|-ok|-okdir) __luciole_dry "find action:" "$@"; return 0;; esac
-  done
-  command find "$@"
-}
-)LUCIOLE";
-
-    const char* kPythonDryRunRunner = R"PYTHON(
-import builtins, io, os, runpy, shutil, sys
-
-def _luciole_would(message):
-    print("Would " + message)
-
-_luciole_real_open = builtins.open
-
-def _luciole_dry_open(file, mode="r", *args, **kwargs):
-    if isinstance(mode, str) and any(ch in mode for ch in "wax+"):
-        _luciole_would("write: %s" % (file,))
-        return io.BytesIO() if "b" in mode else io.StringIO()
-    return _luciole_real_open(file, mode, *args, **kwargs)
-
-builtins.open = _luciole_dry_open
-io.open = _luciole_dry_open
-
-def _luciole_wrap(module, name, verb):
-    real = getattr(module, name)
-    def wrapper(*args, **kwargs):
-        _luciole_would("%s: %s" % (verb, " ".join(str(a) for a in args)))
-        return None
-    setattr(module, name, wrapper)
-
-for _name, _verb in (
-    ("mkdir", "create directory"), ("makedirs", "create directory"),
-    ("remove", "remove"), ("unlink", "remove"), ("rmdir", "remove directory"),
-    ("removedirs", "remove directory"), ("rename", "rename"), ("replace", "rename"),
-    ("chmod", "change permissions"), ("chown", "change owner"),
-    ("symlink", "link"), ("link", "link"), ("truncate", "truncate"),
-):
-    _luciole_wrap(os, _name, _verb)
-for _name, _verb in (
-    ("copy", "copy"), ("copy2", "copy"), ("copyfile", "copy"),
-    ("move", "move"), ("rmtree", "remove"), ("copytree", "copy"),
-):
-    _luciole_wrap(shutil, _name, _verb)
-
-_script = sys.argv[1]
-sys.argv = [_script]
-runpy.run_path(_script, run_name="__main__")
-)PYTHON";
+    std::string sanitizedUtf8(std::string_view text) {
+      if (g_utf8_validate(text.data(), static_cast<gssize>(text.size()), nullptr)) {
+        return std::string(text);
+      }
+      gchar* valid = g_utf8_make_valid(text.data(), static_cast<gssize>(text.size()));
+      std::string result = valid != nullptr ? std::string(valid) : std::string();
+      g_free(valid);
+      return result;
+    }
 
     ExecutionResult failure(std::string message, int code = -1) {
       ExecutionResult result;
@@ -119,93 +53,6 @@ runpy.run_path(_script, run_name="__main__")
           out += '\n';
         }
         out += error;
-      }
-      return out;
-    }
-
-    // Replaces output redirections with /dev/null so a dry run cannot create or truncate files.
-    std::string neutralizeBashWrites(const std::string& script) {
-      std::string out;
-      out.reserve(script.size() + 32);
-      std::size_t i = 0;
-      bool single = false;
-      bool dbl = false;
-      bool escaped = false;
-      while (i < script.size()) {
-        const char c = script[i];
-        if (escaped) {
-          out.push_back(c);
-          escaped = false;
-          ++i;
-          continue;
-        }
-        if (c == '\\' && !single) {
-          out.push_back(c);
-          escaped = true;
-          ++i;
-          continue;
-        }
-        if (c == '\'' && !dbl) {
-          single = !single;
-          out.push_back(c);
-          ++i;
-          continue;
-        }
-        if (c == '"' && !single) {
-          dbl = !dbl;
-          out.push_back(c);
-          ++i;
-          continue;
-        }
-        if (!single && !dbl && c == '>') {
-          if (i + 1 < script.size() && script[i + 1] == '&') {
-            out += ">&";
-            i += 2;
-            continue;
-          }
-          ++i;
-          if (i < script.size() && (script[i] == '>' || script[i] == '|')) {
-            ++i;
-          }
-          while (i < script.size() && (script[i] == ' ' || script[i] == '\t')) {
-            out.push_back(script[i]);
-            ++i;
-          }
-          if (i < script.size()
-              && script[i] != ';'
-              && script[i] != '&'
-              && script[i] != '|'
-              && script[i] != ')'
-              && script[i] != '\n') {
-            if (script[i] == '\'' || script[i] == '"') {
-              const char quote = script[i++];
-              while (i < script.size()) {
-                if (script[i] == '\\' && quote == '"' && i + 1 < script.size()) {
-                  i += 2;
-                  continue;
-                }
-                if (script[i] == quote) {
-                  ++i;
-                  break;
-                }
-                ++i;
-              }
-            } else {
-              while (i < script.size()
-                     && !std::isspace(static_cast<unsigned char>(script[i]))
-                     && script[i] != ';'
-                     && script[i] != '&'
-                     && script[i] != '|'
-                     && script[i] != ')') {
-                ++i;
-              }
-            }
-          }
-          out += "> /dev/null";
-          continue;
-        }
-        out.push_back(c);
-        ++i;
       }
       return out;
     }
@@ -389,10 +236,6 @@ runpy.run_path(_script, run_name="__main__")
         if ((cancelled || timedOut) && exited) {
           break;
         }
-        if (cancelled && !exited) {
-          // wait until the killed child is reaped below
-          continue;
-        }
       }
       if (!exited) {
         int probe = 0;
@@ -426,6 +269,10 @@ runpy.run_path(_script, run_name="__main__")
       if (output.errTruncated) {
         result.stderrText += "\n[output truncated]";
       }
+      // Script output is arbitrary bytes: make it valid UTF-8 so the panel and the JSON request
+      // payload never carry invalid sequences.
+      result.stdoutText = sanitizedUtf8(result.stdoutText);
+      result.stderrText = sanitizedUtf8(result.stderrText);
       return result;
     }
 
@@ -451,22 +298,10 @@ runpy.run_path(_script, run_name="__main__")
     }
   }
 
-  std::string AiExecutor::bashDryRunScript(const std::string& script) {
-    std::string out;
-    out.reserve(script.size() + 2048);
-    out += kDryRunPrelude;
-    out += '\n';
-    out += neutralizeBashWrites(script);
-    return out;
-  }
-
   ExecutionResult AiExecutor::executeBlocking(
       const AiConfig& config, const std::string& workingDirectory, const std::string& language,
-      const std::string& script, bool dryRun, bool userConfirmed, const std::shared_ptr<AiExecutionHandle>& handle
+      const std::string& script, bool userConfirmed, const std::shared_ptr<AiExecutionHandle>& handle
   ) {
-    if (!userConfirmed) {
-      return failure(i18n::tr("ai.error.confirmation-required"));
-    }
     if (handle && handle->cancelled.load(std::memory_order_relaxed)) {
       ExecutionResult result = failure(i18n::tr("ai.error.cancelled"));
       result.cancelled = true;
@@ -479,9 +314,12 @@ runpy.run_path(_script, run_name="__main__")
     scriptResult.language = language;
     scriptResult.script = script;
     scriptResult.riskLevel = "low";
-    const SafetyResult safety = checkAiScript(scriptResult, config, workingDirectory);
-    if (!safety.allowed) {
-      return failure(joinErrors(safety.errors));
+    const ScriptAssessment assessment = assessAiScript(scriptResult, workingDirectory);
+    if (!assessment.allowed()) {
+      return failure(joinErrors(assessment.blockers));
+    }
+    if (assessment.level == ScriptRiskLevel::Risky && !userConfirmed) {
+      return failure(i18n::tr("ai.error.confirmation-required"));
     }
     std::error_code ec;
     const auto cwd = std::filesystem::absolute(std::filesystem::path(workingDirectory), ec);
@@ -492,13 +330,12 @@ runpy.run_path(_script, run_name="__main__")
     const std::string tempTemplate = std::string("/tmp/luciole-ai-XXXXXX") + (language == "python" ? ".py" : ".sh");
     std::vector<char> templateBuffer(tempTemplate.begin(), tempTemplate.end());
     templateBuffer.push_back('\0');
-    const int fd = ::mkstemps(templateBuffer.data(), language == "python" ? 3 : 3);
+    const int fd = ::mkstemps(templateBuffer.data(), 3);
     if (fd < 0) {
       return failure(i18n::tr("ai.error.temp-file", "detail", std::strerror(errno)));
     }
     TempScript temp{.path = std::string(templateBuffer.data())};
-    if (::fchmod(fd, S_IRWXU) != 0
-        || !writeAll(fd, language == "bash" ? (dryRun ? bashDryRunScript(script) : script) : script)) {
+    if (::fchmod(fd, S_IRWXU) != 0 || !writeAll(fd, script)) {
       const std::string detail = std::strerror(errno);
       ::close(fd);
       return failure(i18n::tr("ai.error.temp-file", "detail", detail));
@@ -508,14 +345,13 @@ runpy.run_path(_script, run_name="__main__")
     std::vector<std::string> argv;
     if (language == "bash") {
       argv = {"/bin/bash", temp.path};
-    } else if (dryRun) {
-      argv = {"python3", "-c", kPythonDryRunRunner, temp.path};
     } else {
       argv = {"python3", temp.path};
     }
-    ExecutionResult result = runProcess(argv, cwd.string(), config.timeoutSeconds, handle);
+    const int timeoutSeconds = std::clamp(config.timeoutSeconds, 1, 3600);
+    ExecutionResult result = runProcess(argv, cwd.string(), timeoutSeconds, handle);
     if (result.timedOut) {
-      const std::string timeoutMessage = i18n::tr("ai.error.exec-timeout", "seconds", config.timeoutSeconds);
+      const std::string timeoutMessage = i18n::tr("ai.error.exec-timeout", "seconds", timeoutSeconds);
       if (!result.stderrText.empty()) {
         result.stderrText += '\n';
       }
@@ -533,12 +369,12 @@ runpy.run_path(_script, run_name="__main__")
 
   std::shared_ptr<AiExecutionHandle> AiExecutor::executeAsync(
       const AiConfig& config, const std::string& workingDirectory, const std::string& language,
-      const std::string& script, bool dryRun, bool userConfirmed, std::function<void(ExecutionResult)> callback
+      const std::string& script, bool userConfirmed, std::function<void(ExecutionResult)> callback
   ) {
     auto handle = std::make_shared<AiExecutionHandle>();
-    std::thread([handle, config, workingDirectory, language, script, dryRun, userConfirmed,
+    std::thread([handle, config, workingDirectory, language, script, userConfirmed,
                  callback = std::move(callback)] mutable {
-      auto result = executeBlocking(config, workingDirectory, language, script, dryRun, userConfirmed, handle);
+      auto result = executeBlocking(config, workingDirectory, language, script, userConfirmed, handle);
       if (callback) {
         postToMain([callback = std::move(callback), result = std::move(result)] mutable {
           callback(std::move(result));

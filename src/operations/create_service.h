@@ -35,6 +35,8 @@ namespace luciole {
     bool prepareTemplate(const Location& parent, DocumentTemplate source);
     // Prepares a file holding `bytes`, such as a pasted clipboard image.
     bool prepareImage(const Location& parent, std::string bytes);
+    // Prepares a regular empty-kind file holding `bytes`, used for controlled text writes.
+    bool prepareText(const Location& parent, std::string bytes);
     bool prepareLink(const DirectoryEntry& source);
     bool createLink(const Location& parent, std::string name, CreateKind kind);
     bool create(std::string name);

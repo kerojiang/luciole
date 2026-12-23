@@ -77,8 +77,12 @@ void SettingsController::toggle() {
         }
       },
       [this] { m_preferences.resetAll(); }, [this] { m_page.dismissPopup(); }, [this] { m_clearThumbnails(); },
-      m_page.surface().supportsSSD(), m_page.aiConfig(),
+      m_page.surface().supportsSSD()
+#if LUCIOLE_WITH_AI
+          ,
+      m_page.aiConfig(),
       [this](const luciole::ai::AiConfig& config, std::string& error) { return m_page.saveAiConfig(config, error); }
+#endif
   );
   root->setPopupContext(&m_page.dialogDropdown());
   m_view = root.get();

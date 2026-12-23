@@ -1,11 +1,15 @@
 #include "ui/dialogs/ai_panel_dialog.h"
 
+#include "ai/ai_config.h"
+#include "core/input/key_modifiers.h"
+#include "core/input/key_symbols.h"
 #include "i18n/i18n.h"
 #include "ui/builders.h"
 #include "ui/controls/box.h"
 #include "ui/controls/input.h"
 #include "ui/controls/label.h"
 #include "ui/controls/scroll_view.h"
+#include "ui/controls/select.h"
 #include "ui/controls/selectable_label.h"
 #include "ui/controls/spinner.h"
 #include "ui/dialogs/ai_markdown.h"
@@ -14,6 +18,8 @@
 #include "ui/style.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <glib.h>
 #include <string>
 #include <utility>
 
@@ -51,7 +57,28 @@ namespace {
     return std::max(32.0F, outerWidth - 2.0F * horizontalPadding);
   }
 
-  std::unique_ptr<Flex> makeCodeCard(const std::string& code, float labelMaxWidth) {
+  std::unique_ptr<SelectableLabel> makeSelectableText(
+      std::string text, float fontSize, FontWeight fontWeight, ColorSpec color, float maxWidth, bool markup,
+      std::function<void()> onCopied
+  ) {
+    return ui::selectableLabel(
+        {.label =
+             {.text = std::move(text),
+              .fontSize = fontSize,
+              .fontWeight = fontWeight,
+              .color = color,
+              .maxWidth = maxWidth,
+              .maxLines = 0,
+              .configure = [markup](Label& label) { label.setUseMarkup(markup); }},
+         .configure = [onCopied = std::move(onCopied)](SelectableLabel& control) {
+           control.setAutoCopyOnSelect(true);
+           control.setOnCopied(onCopied);
+         }}
+    );
+  }
+
+  std::unique_ptr<Flex>
+  makeCodeCard(const std::string& code, float labelMaxWidth, const std::function<void()>& onCopied) {
     return ui::column(
         {.align = FlexAlign::Stretch,
          .fill = colorSpecFromRole(ColorRole::SurfaceContainerLow),
@@ -62,59 +89,47 @@ namespace {
                box.setPadding(Style::spaceSm);
              }},
         ui::selectableLabel(
-            {.label = {
-                 .text = code,
-                 .fontSize = Style::fontSizeCaption,
-                 .fontFamily = "monospace",
-                 .maxWidth = labelMaxWidth,
-                 .maxLines = 0
+            {.label =
+                 {.text = code,
+                  .fontSize = Style::fontSizeCaption,
+                  .fontFamily = "monospace",
+                  .maxWidth = labelMaxWidth,
+                  .maxLines = 0},
+             .configure = [onCopied](SelectableLabel& control) {
+               control.setAutoCopyOnSelect(true);
+               control.setOnCopied(onCopied);
              }}
         )
     );
   }
 
   // Renders assistant Markdown (headings, lists, quotes, code blocks, tables, inline emphasis) into widgets.
-  void addMarkdownBlocks(Flex* parent, const std::string& markdown, float maxWidth) {
+  void
+  addMarkdownBlocks(Flex* parent, const std::string& markdown, float maxWidth, const std::function<void()>& onCopied) {
     const auto blocks = parseAiMarkdown(markdown);
     if (blocks.empty()) {
-      parent->addChild(
-          ui::label(
-              {.text = markdown,
-               .fontSize = Style::fontSizeBody,
-               .maxWidth = maxWidth,
-               .maxLines = 0,
-               .configure = [](Label& label) { label.setUseMarkup(false); }}
-          )
-      );
+      parent->addChild(makeSelectableText(
+          markdown, Style::fontSizeBody, FontWeight::Normal, colorSpecFromRole(ColorRole::OnSurface), maxWidth, false,
+          onCopied
+      ));
       return;
     }
     for (const auto& block : blocks) {
       switch (block.kind) {
       case AiMarkdownBlockKind::Heading: {
         const float fontSize = block.level <= 1 ? 18.0F : (block.level == 2 ? Style::fontSizeTitle : 15.0F);
-        parent->addChild(
-            ui::label(
-                {.text = inlineMarkdownToMarkup(block.text),
-                 .fontSize = fontSize,
-                 .fontWeight = FontWeight::SemiBold,
-                 .maxWidth = maxWidth,
-                 .maxLines = 0,
-                 .configure = [](Label& label) { label.setUseMarkup(true); }}
-            )
-        );
+        parent->addChild(makeSelectableText(
+            inlineMarkdownToMarkup(block.text), fontSize, FontWeight::SemiBold, colorSpecFromRole(ColorRole::OnSurface),
+            maxWidth, true, onCopied
+        ));
         break;
       }
       case AiMarkdownBlockKind::Paragraph:
       case AiMarkdownBlockKind::List:
-        parent->addChild(
-            ui::label(
-                {.text = inlineMarkdownToMarkup(block.text),
-                 .fontSize = Style::fontSizeBody,
-                 .maxWidth = maxWidth,
-                 .maxLines = 0,
-                 .configure = [](Label& label) { label.setUseMarkup(true); }}
-            )
-        );
+        parent->addChild(makeSelectableText(
+            inlineMarkdownToMarkup(block.text), Style::fontSizeBody, FontWeight::Normal,
+            colorSpecFromRole(ColorRole::OnSurface), maxWidth, true, onCopied
+        ));
         break;
       case AiMarkdownBlockKind::Quote: {
         std::string markup;
@@ -134,20 +149,14 @@ namespace {
           }
           start = newline + 1;
         }
-        parent->addChild(
-            ui::label(
-                {.text = markup,
-                 .fontSize = Style::fontSizeBody,
-                 .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
-                 .maxWidth = maxWidth,
-                 .maxLines = 0,
-                 .configure = [](Label& label) { label.setUseMarkup(true); }}
-            )
-        );
+        parent->addChild(makeSelectableText(
+            std::move(markup), Style::fontSizeBody, FontWeight::Normal, colorSpecFromRole(ColorRole::OnSurfaceVariant),
+            maxWidth, true, onCopied
+        ));
         break;
       }
       case AiMarkdownBlockKind::Code:
-        parent->addChild(makeCodeCard(block.text, innerWidth(maxWidth)));
+        parent->addChild(makeCodeCard(block.text, innerWidth(maxWidth), onCopied));
         break;
       case AiMarkdownBlockKind::Separator:
         parent->addChild(ui::separator({}));
@@ -158,16 +167,33 @@ namespace {
 } // namespace
 
 AiPanelDialog::AiPanelDialog(
-    std::function<void(const std::string&)> send, std::function<void()> stop, std::function<void()> confirmExecute,
-    std::function<void()> cancelExecute, std::function<void()> close
+    std::function<void(const std::string&, const std::vector<luciole::ai::AiAttachment>&)> send,
+    std::function<void()> stop, std::function<void()> confirmExecute, std::function<void()> cancelExecute,
+    std::function<void()> close, std::function<void(const std::string&)> selectProfile,
+    std::function<bool()> pasteClipboard, std::function<void(const std::string&)> addFilePath
 )
     : m_onSend(std::move(send)), m_onStop(std::move(stop)), m_onConfirmExecute(std::move(confirmExecute)),
-      m_onCancelExecute(std::move(cancelExecute)), m_onClose(std::move(close)) {
+      m_onCancelExecute(std::move(cancelExecute)), m_onClose(std::move(close)),
+      m_onSelectProfile(std::move(selectProfile)), m_onPasteClipboard(std::move(pasteClipboard)),
+      m_onAddFilePath(std::move(addFilePath)) {
   setDirection(FlexDirection::Vertical);
   setAlign(FlexAlign::Stretch);
   luciole::applyDialogStyle(*this);
   const auto literal = [](Label& label) { label.setUseMarkup(false); };
   const auto captionColor = colorSpecFromRole(ColorRole::OnSurfaceVariant);
+
+  auto profileSelect = std::make_unique<Select>();
+  m_profileSelect = profileSelect.get();
+  profileSelect->setFontSize(Style::fontSizeCaption);
+  profileSelect->setControlHeight(28.0F);
+  profileSelect->setGlyphSize(12.0F);
+  profileSelect->setMinWidth(240.0F);
+  profileSelect->setMaxWidth(380.0F);
+  profileSelect->setOnSelectionChanged([this](std::size_t index, std::string_view) {
+    if (index < m_profileNames.size() && m_onSelectProfile) {
+      m_onSelectProfile(m_profileNames[index]);
+    }
+  });
 
   addChild(
       ui::column(
@@ -189,7 +215,17 @@ AiPanelDialog::AiPanelDialog(
                    .width = 10.0F,
                    .height = 10.0F}
               ),
-              ui::spacer(),
+              std::move(profileSelect), ui::spacer(),
+              ui::label(
+                  {.out = &m_copyNotice,
+                   .text = i18n::tr("ai.chat.copied"),
+                   .fontSize = Style::fontSizeCaption,
+                   .color = colorSpecFromRole(ColorRole::Primary),
+                   .maxLines = 1,
+                   .visible = false,
+                   .participatesInLayout = false,
+                   .configure = literal}
+              ),
               ui::button(
                   {.glyph = "x",
                    .glyphSize = Style::baseGlyphSize,
@@ -280,9 +316,59 @@ AiPanelDialog::AiPanelDialog(
       )
   );
 
+  buildComposer();
+}
+
+void AiPanelDialog::buildComposer() {
+  addChild(
+      ui::column(
+          {.out = &m_attachmentsRow,
+           .align = FlexAlign::Stretch,
+           .gap = 2.0F,
+           .visible = false,
+           .participatesInLayout = false}
+      )
+  );
+
+  addChild(
+      ui::row(
+          {.out = &m_fileRow,
+           .align = FlexAlign::Center,
+           .gap = Style::spaceSm,
+           .visible = false,
+           .participatesInLayout = false},
+          ui::input(
+              {.out = &m_fileInput,
+               .placeholder = i18n::tr("ai.chat.file-path-placeholder"),
+               .flexGrow = 1.0F,
+               .onSubmit = [this](const std::string&) { submitFilePath(); }}
+          ),
+          ui::button(
+              {.text = i18n::tr("ai.chat.file-add"),
+               .glyph = "plus",
+               .variant = ButtonVariant::Default,
+               .onClick = [this] { submitFilePath(); }}
+          ),
+          ui::button({.text = i18n::tr("common.cancel"), .variant = ButtonVariant::Default, .onClick = [this] {
+                        setAttachInputVisible(false);
+                      }})
+      )
+  );
+
   addChild(
       ui::row(
           {.align = FlexAlign::Center, .gap = Style::spaceSm},
+          ui::button(
+              {.out = &m_attachButton,
+               .glyph = "paperclip",
+               .glyphSize = Style::baseGlyphSize,
+               .controlHeight = 40.0F,
+               .variant = ButtonVariant::Ghost,
+               .tooltip = i18n::tr("ai.chat.attach-file"),
+               .padding = Style::spaceXs,
+               .width = 40.0F,
+               .onClick = [this] { setAttachInputVisible(!attachInputVisible()); }}
+          ),
           ui::input(
               {.out = &m_input,
                .placeholder = i18n::tr("ai.chat.input-placeholder"),
@@ -295,23 +381,45 @@ AiPanelDialog::AiPanelDialog(
                    },
                .onSubmit = [this](const std::string&) { submitInput(); },
                .configure =
-                   [](Input& input) {
+                   [this](Input& input) {
                      input.setMultiline(true);
                      input.setSubmitOnEnter(true);
+                     // Ctrl+V (or Shift+Insert) attaches clipboard images/files when there are any;
+                     // otherwise the input pastes clipboard text as usual.
+                     input.setOnKeyEvent([this](std::uint32_t sym, std::uint32_t modifiers) {
+                       const bool ctrl = (modifiers & KeyMod::Ctrl) != 0;
+                       const bool shift = (modifiers & KeyMod::Shift) != 0;
+                       const bool alt = (modifiers & KeyMod::Alt) != 0;
+                       const bool paste = (ctrl && !shift && !alt && (sym == 'v' || sym == 'V'))
+                           || (!ctrl && shift && KeySymbol::isInsert(sym));
+                       if (!paste) {
+                         return false;
+                       }
+                       return pasteFromClipboard();
+                     });
                    }}
           ),
           ui::button(
               {.out = &m_send,
-               .text = i18n::tr("ai.chat.send"),
                .glyph = "send",
+               .glyphSize = Style::baseGlyphSize,
+               .controlHeight = 40.0F,
                .enabled = false,
                .variant = ButtonVariant::Primary,
+               .tooltip = i18n::tr("ai.chat.send"),
+               .padding = Style::spaceXs,
+               .width = 40.0F,
                .onClick = [this] { submitInput(); }}
           ),
           ui::button(
               {.out = &m_stop,
-               .text = i18n::tr("ai.chat.stop"),
+               .glyph = "stop",
+               .glyphSize = Style::baseGlyphSize,
+               .controlHeight = 40.0F,
                .variant = ButtonVariant::Default,
+               .tooltip = i18n::tr("ai.chat.stop"),
+               .padding = Style::spaceXs,
+               .width = 40.0F,
                .visible = false,
                .participatesInLayout = false,
                .onClick = [this] {
@@ -324,30 +432,149 @@ AiPanelDialog::AiPanelDialog(
   );
 }
 
+AiPanelDialog::~AiPanelDialog() {
+  if (m_copyNoticeTimer != 0) {
+    g_source_remove(m_copyNoticeTimer);
+  }
+  if (m_thinkingTimer != 0) {
+    g_source_remove(m_thinkingTimer);
+  }
+}
+
 void AiPanelDialog::submitInput() {
   if (m_input == nullptr || !m_configEnabled) {
     return;
   }
   const std::string text = trimmed(m_input->value());
-  if (text.empty() || !m_onSend) {
+  if ((text.empty() && m_pendingAttachments.empty()) || !m_onSend) {
     return;
   }
+  auto attachments = std::move(m_pendingAttachments);
+  m_pendingAttachments.clear();
+  refreshAttachments();
   m_input->setValue({});
   m_hasInputText = false;
   updateSendEnabled();
-  m_onSend(text);
+  m_onSend(text, attachments);
 }
 
 void AiPanelDialog::updateSendEnabled() {
   if (m_send != nullptr) {
     m_send->setVisible(!m_busy);
     m_send->setParticipatesInLayout(!m_busy);
-    m_send->setEnabled(m_configEnabled && !m_busy && m_hasInputText);
+    m_send->setEnabled(m_configEnabled && !m_busy && (m_hasInputText || !m_pendingAttachments.empty()));
   }
   if (m_stop != nullptr) {
     m_stop->setVisible(m_busy);
     m_stop->setParticipatesInLayout(m_busy);
     m_stop->setEnabled(true);
+  }
+}
+
+bool AiPanelDialog::addPendingAttachment(const luciole::ai::AiAttachment& attachment) {
+  if (m_pendingAttachments.size() >= luciole::ai::kMaxPendingAttachments) {
+    return false;
+  }
+  m_pendingAttachments.push_back(attachment);
+  refreshAttachments();
+  return true;
+}
+
+void AiPanelDialog::removePendingAttachment(std::size_t index) {
+  if (index >= m_pendingAttachments.size()) {
+    return;
+  }
+  m_pendingAttachments.erase(m_pendingAttachments.begin() + static_cast<std::ptrdiff_t>(index));
+  refreshAttachments();
+}
+
+void AiPanelDialog::clearPendingAttachments() {
+  if (m_pendingAttachments.empty()) {
+    return;
+  }
+  m_pendingAttachments.clear();
+  refreshAttachments();
+}
+
+void AiPanelDialog::refreshAttachments() {
+  if (m_attachmentsRow == nullptr) {
+    return;
+  }
+  while (!m_attachmentsRow->children().empty()) {
+    m_attachmentsRow->removeChild(m_attachmentsRow->children().back().get());
+  }
+  for (std::size_t index = 0; index < m_pendingAttachments.size(); ++index) {
+    const auto& attachment = m_pendingAttachments[index];
+    const std::string label = i18n::tr(
+        attachment.kind == luciole::ai::AiAttachmentKind::Image ? "ai.chat.attachment-image"
+                                                                : "ai.chat.attachment-file",
+        "name", attachment.name
+    );
+    m_attachmentsRow->addChild(
+        ui::row(
+            {.align = FlexAlign::Center, .gap = Style::spaceSm, .paddingV = 2.0F},
+            ui::label(
+                {.text = label,
+                 .fontSize = Style::fontSizeCaption,
+                 .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+                 .maxLines = 1,
+                 .ellipsize = TextEllipsize::Middle,
+                 .flexGrow = 1.0F,
+                 .configure = [](Label& label) { label.setUseMarkup(false); }}
+            ),
+            ui::button(
+                {.glyph = "x",
+                 .glyphSize = 12.0F,
+                 .controlHeight = 22.0F,
+                 .variant = ButtonVariant::Ghost,
+                 .tooltip = i18n::tr("ai.chat.attachment-remove"),
+                 .padding = Style::spaceXs,
+                 .width = 22.0F,
+                 .onClick = [this, index] { removePendingAttachment(index); }}
+            )
+        )
+    );
+  }
+  const bool visible = !m_pendingAttachments.empty();
+  m_attachmentsRow->setVisible(visible);
+  m_attachmentsRow->setParticipatesInLayout(visible);
+  updateSendEnabled();
+  layoutChanged();
+}
+
+bool AiPanelDialog::attachInputVisible() const { return m_fileRow != nullptr && m_fileRow->visible(); }
+
+bool AiPanelDialog::pasteFromClipboard() {
+  if (!m_onPasteClipboard || !m_configEnabled) {
+    return false;
+  }
+  return m_onPasteClipboard();
+}
+
+void AiPanelDialog::setAttachInputVisible(bool visible) {
+  if (m_fileRow == nullptr) {
+    return;
+  }
+  if (!visible && m_fileInput != nullptr) {
+    m_fileInput->setValue({});
+  }
+  m_fileRow->setVisible(visible);
+  m_fileRow->setParticipatesInLayout(visible);
+  layoutChanged();
+}
+
+void AiPanelDialog::submitFilePath() {
+  if (m_fileInput == nullptr) {
+    return;
+  }
+  const std::string path = trimmed(m_fileInput->value());
+  if (path.empty()) {
+    return;
+  }
+  m_fileInput->setValue({});
+  setAttachInputVisible(false);
+  if (m_onAddFilePath) {
+    m_onAddFilePath(path);
   }
 }
 
@@ -401,25 +628,40 @@ void AiPanelDialog::setContext(const std::string& directory, const std::vector<s
   markLayoutDirty();
 }
 
-void AiPanelDialog::addUserMessage(const std::string& text) {
+void AiPanelDialog::addUserMessage(const std::string& text, const std::vector<luciole::ai::AiAttachment>& attachments) {
   auto* bubble = addBubbleRow(FlexJustify::End, colorSpecFromRole(ColorRole::PrimaryContainer), 600.0F, Style::spaceSm);
-  bubble->addChild(
-      ui::label(
-          {.text = text,
-           .fontSize = Style::fontSizeBody,
-           .color = colorSpecFromRole(ColorRole::OnPrimaryContainer),
-           .maxWidth = innerWidth(600.0F),
-           .maxLines = 0,
-           .configure = [](Label& label) { label.setUseMarkup(false); }}
-      )
-  );
+  const float contentWidth = innerWidth(600.0F);
+  if (!trimmed(text).empty()) {
+    bubble->addChild(makeSelectableText(
+        text, Style::fontSizeBody, FontWeight::Normal, colorSpecFromRole(ColorRole::OnPrimaryContainer), contentWidth,
+        false, [this] { notifyCopied(); }
+    ));
+  }
+  for (const auto& attachment : attachments) {
+    const std::string label = i18n::tr(
+        attachment.kind == luciole::ai::AiAttachmentKind::Image ? "ai.chat.attachment-image"
+                                                                : "ai.chat.attachment-file",
+        "name", attachment.name
+    );
+    bubble->addChild(
+        ui::label(
+            {.text = label,
+             .fontSize = Style::fontSizeCaption,
+             .color = colorSpecFromRole(ColorRole::OnPrimaryContainer),
+             .maxWidth = contentWidth,
+             .maxLines = 1,
+             .ellipsize = TextEllipsize::Middle,
+             .configure = [](Label& label) { label.setUseMarkup(false); }}
+        )
+    );
+  }
   layoutChanged();
 }
 
 void AiPanelDialog::addAssistantMessage(const std::string& text) {
   auto* bubble =
       addBubbleRow(FlexJustify::Start, colorSpecFromRole(ColorRole::SurfaceContainerHigh), 640.0F, Style::spaceSm);
-  addMarkdownBlocks(bubble, text, innerWidth(640.0F));
+  addMarkdownBlocks(bubble, text, innerWidth(640.0F), [this] { notifyCopied(); });
   layoutChanged();
 }
 
@@ -445,7 +687,7 @@ void AiPanelDialog::addScriptMessage(const luciole::ai::AiScriptResult& script, 
       addBubbleRow(FlexJustify::Start, colorSpecFromRole(ColorRole::SurfaceContainerHigh), 680.0F, Style::spaceSm);
   const auto captionColor = colorSpecFromRole(ColorRole::OnSurfaceVariant);
   const float contentWidth = innerWidth(680.0F);
-  const std::string meta = i18n::tr("ai.chat.script-meta", "language", script.language, "risk", script.riskLevel);
+  const std::string meta = i18n::tr("ai.chat.script-meta", "language", script.language);
   if (copied) {
     auto* header = bubble->addChild(
         ui::row(
@@ -463,25 +705,20 @@ void AiPanelDialog::addScriptMessage(const luciole::ai::AiScriptResult& script, 
     bubble->addChild(ui::label({.text = meta, .fontSize = Style::fontSizeCaption, .color = captionColor}));
   }
   if (!script.explanation.empty()) {
-    bubble->addChild(
-        ui::label(
-            {.text = script.explanation,
-             .fontSize = Style::fontSizeBody,
-             .maxWidth = contentWidth,
-             .maxLines = 0,
-             .configure = [](Label& label) { label.setUseMarkup(false); }}
-        )
-    );
+    bubble->addChild(makeSelectableText(
+        script.explanation, Style::fontSizeBody, FontWeight::Normal, colorSpecFromRole(ColorRole::OnSurface),
+        contentWidth, false, [this] { notifyCopied(); }
+    ));
   }
-  bubble->addChild(makeCodeCard(script.script, innerWidth(contentWidth)));
+  bubble->addChild(makeCodeCard(script.script, innerWidth(contentWidth), [this] { notifyCopied(); }));
   layoutChanged();
 }
 
-void AiPanelDialog::addExecutionMessage(bool dryRun, const luciole::ai::ExecutionResult& result) {
+void AiPanelDialog::addExecutionMessage(const luciole::ai::ExecutionResult& result) {
   auto* bubble =
       addBubbleRow(FlexJustify::Start, colorSpecFromRole(ColorRole::SurfaceContainerHigh), 680.0F, Style::spaceSm);
   const auto captionColor = colorSpecFromRole(ColorRole::OnSurfaceVariant);
-  std::string title = i18n::tr(dryRun ? "ai.chat.dry-run-title" : "ai.chat.exec-title");
+  std::string title = i18n::tr("ai.chat.exec-title");
   title += " · ";
   title += i18n::tr("ai.chat.exit-code", "code", result.exitCode);
   if (result.timedOut) {
@@ -511,7 +748,7 @@ void AiPanelDialog::addExecutionMessage(bool dryRun, const luciole::ai::Executio
   if (trimmed(output).empty()) {
     output = i18n::tr("ai.chat.no-output");
   }
-  bubble->addChild(makeCodeCard(output, innerWidth(innerWidth(680.0F))));
+  bubble->addChild(makeCodeCard(output, innerWidth(innerWidth(680.0F)), [this] { notifyCopied(); }));
   layoutChanged();
 }
 
@@ -523,15 +760,53 @@ void AiPanelDialog::setStatus(luciole::ai::AiStatusLevel level) {
 }
 
 void AiPanelDialog::setBusy(bool busy, std::string_view hint) {
+  const bool wasBusy = m_busy;
   m_busy = busy;
   if (m_input != nullptr) {
     m_input->setEnabled(m_configEnabled);
   }
   updateSendEnabled();
+  if (busy && !wasBusy) {
+    startThinkingTimer();
+  } else if (!busy && wasBusy) {
+    stopThinkingTimer();
+  }
   showThinking(busy, hint);
 }
 
-// A spinning icon plus a short hint pinned under the newest message while a request or a script runs.
+void AiPanelDialog::startThinkingTimer() {
+  m_busyStarted = std::chrono::steady_clock::now();
+  if (m_thinkingTimer != 0) {
+    g_source_remove(m_thinkingTimer);
+  }
+  m_thinkingTimer = g_timeout_add_seconds(
+      1,
+      [](gpointer data) -> gboolean {
+        static_cast<AiPanelDialog*>(data)->refreshThinkingElapsed();
+        return G_SOURCE_CONTINUE;
+      },
+      this
+  );
+}
+
+void AiPanelDialog::stopThinkingTimer() {
+  if (m_thinkingTimer != 0) {
+    g_source_remove(m_thinkingTimer);
+    m_thinkingTimer = 0;
+  }
+}
+
+void AiPanelDialog::refreshThinkingElapsed() {
+  if (m_thinkingElapsed == nullptr) {
+    return;
+  }
+  const auto seconds =
+      std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - m_busyStarted).count();
+  m_thinkingElapsed->setText(i18n::tr("ai.chat.elapsed-seconds", "seconds", static_cast<long long>(seconds)));
+}
+
+// A spinning icon plus a short hint and the elapsed time pinned under the newest message while a
+// request or a script runs.
 void AiPanelDialog::showThinking(bool busy, std::string_view hint) {
   if (m_messages == nullptr) {
     return;
@@ -546,6 +821,7 @@ void AiPanelDialog::showThinking(bool busy, std::string_view hint) {
       m_thinkingRow = nullptr;
       m_thinkingSpinner = nullptr;
       m_thinkingLabel = nullptr;
+      m_thinkingElapsed = nullptr;
       layoutChanged();
     }
     return;
@@ -566,9 +842,18 @@ void AiPanelDialog::showThinking(bool busy, std::string_view hint) {
              .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
              .maxLines = 1,
              .configure = [](Label& label) { label.setUseMarkup(false); }}
+        ),
+        ui::label(
+            {.out = &m_thinkingElapsed,
+             .text = i18n::tr("ai.chat.elapsed-seconds", "seconds", 0LL),
+             .fontSize = Style::fontSizeCaption,
+             .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+             .maxLines = 1,
+             .configure = [](Label& label) { label.setUseMarkup(false); }}
         )
     );
     m_messages->addChild(std::move(row));
+    refreshThinkingElapsed();
   } else {
     if (m_thinkingLabel != nullptr && m_thinkingLabel->text() != text) {
       m_thinkingLabel->setText(text);
@@ -581,14 +866,77 @@ void AiPanelDialog::showThinking(bool busy, std::string_view hint) {
     if (m_thinkingSpinner != nullptr && !m_thinkingSpinner->spinning()) {
       m_thinkingSpinner->start();
     }
+    refreshThinkingElapsed();
   }
   layoutChanged();
+}
+
+void AiPanelDialog::notifyCopied() {
+  if (m_copyNotice == nullptr) {
+    return;
+  }
+  m_copyNotice->setVisible(true);
+  m_copyNotice->setParticipatesInLayout(true);
+  markLayoutDirty();
+  if (m_copyNoticeTimer != 0) {
+    g_source_remove(m_copyNoticeTimer);
+  }
+  m_copyNoticeTimer = g_timeout_add(
+      1600,
+      [](gpointer data) -> gboolean {
+        auto* self = static_cast<AiPanelDialog*>(data);
+        self->m_copyNoticeTimer = 0;
+        if (self->m_copyNotice != nullptr) {
+          self->m_copyNotice->setVisible(false);
+          self->m_copyNotice->setParticipatesInLayout(false);
+          self->markLayoutDirty();
+        }
+        return G_SOURCE_REMOVE;
+      },
+      this
+  );
+}
+
+bool AiPanelDialog::copyNoticeVisible() const { return m_copyNotice != nullptr && m_copyNotice->visible(); }
+
+void AiPanelDialog::setProfiles(const std::vector<luciole::ai::AiProfile>& profiles, const std::string& activeName) {
+  if (m_profileSelect == nullptr) {
+    return;
+  }
+  m_profileNames.clear();
+  std::vector<std::string> options;
+  options.reserve(profiles.size());
+  std::size_t activeIndex = 0;
+  for (std::size_t index = 0; index < profiles.size(); ++index) {
+    m_profileNames.push_back(profiles[index].name);
+    options.push_back(luciole::ai::profileDisplayText(profiles[index]));
+    if (profiles[index].name == activeName) {
+      activeIndex = index;
+    }
+  }
+  m_profileSelect->setOptions(std::move(options));
+  if (m_profileNames.empty()) {
+    m_profileSelect->clearSelection();
+  } else {
+    m_profileSelect->setSelectedIndexSilently(activeIndex);
+  }
+  m_profileSelect->setEnabled(m_configEnabled);
+  markLayoutDirty();
 }
 
 void AiPanelDialog::setConfigurationEnabled(bool enabled) {
   m_configEnabled = enabled;
   if (m_input != nullptr) {
     m_input->setEnabled(enabled);
+  }
+  if (m_attachButton != nullptr) {
+    m_attachButton->setEnabled(enabled);
+  }
+  if (m_fileInput != nullptr) {
+    m_fileInput->setEnabled(enabled);
+  }
+  if (m_profileSelect != nullptr) {
+    m_profileSelect->setEnabled(enabled);
   }
   updateSendEnabled();
 }
@@ -605,9 +953,12 @@ void AiPanelDialog::setInstruction(std::string_view text, bool selectAll) {
   updateSendEnabled();
 }
 
-void AiPanelDialog::setConfirmationVisible(bool visible) {
+void AiPanelDialog::setConfirmationVisible(bool visible, std::string_view message) {
   if (m_confirmRow == nullptr) {
     return;
+  }
+  if (visible && m_confirmLabel != nullptr && !message.empty()) {
+    m_confirmLabel->setText(message);
   }
   m_confirmRow->setVisible(visible);
   m_confirmRow->setParticipatesInLayout(visible);

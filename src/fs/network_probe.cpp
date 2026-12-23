@@ -10,7 +10,9 @@
 #include <cerrno>
 #include <chrono>
 #include <cstring>
+#if LUCIOLE_WITH_NETWORK_DISCOVERY
 #include <curl/curl.h>
+#endif
 #include <deque>
 #include <glib.h>
 #include <ifaddrs.h>
@@ -447,9 +449,12 @@ namespace {
   };
   struct DavCheck {
     DavCandidate candidate;
+#if LUCIOLE_WITH_NETWORK_DISCOVERY
     CURL* easy = nullptr;
+#endif
     std::string headers;
   };
+#if LUCIOLE_WITH_NETWORK_DISCOVERY
   std::size_t davHeaders(char* bytes, std::size_t size, std::size_t count, void* data) noexcept {
     auto& check = *static_cast<DavCheck*>(data);
     if (size && count > 16384 / size) {
@@ -546,6 +551,12 @@ namespace {
       curl_easy_cleanup(check->easy);
     }
   }
+#else
+  void davProbe(
+      const std::vector<DavCandidate>& /*candidates*/, const luciole::CancelToken& /*token*/,
+      std::vector<DavCandidate>& /*found*/
+  ) {}
+#endif
 
   bool bannerIdentifiesSsh(const std::string& banner) {
     std::size_t start = 0;
@@ -801,6 +812,10 @@ luciole::netprobe::parseMountExports(std::span<const unsigned char> reply, std::
 }
 
 std::vector<luciole::ProbeService> luciole::netprobe::scan(const CancelToken& token) {
+#if !LUCIOLE_WITH_NETWORK_DISCOVERY
+  (void)token;
+  return {};
+#endif
   const auto hosts = localHosts();
   std::vector<Target> targets;
   for (const auto& host : hosts) {

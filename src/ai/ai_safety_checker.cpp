@@ -301,10 +301,22 @@ namespace luciole::ai {
 
     // 收集一段 shell 命令文本中实际执行的命令：包括 sh/bash -c 内嵌命令，
     // 以及 env/nohup/timeout/xargs/eval 等包装命令后真正执行的命令。
-    void collectShellCommands(const std::string& text, std::vector<std::string>& out, int depth = 0) {
+    void collectShellCommands(
+        const std::string& text, std::vector<std::string>& out, int depth = 0,
+        std::vector<std::string>* payloads = nullptr
+    ) {
       if (depth > 4) {
         return;
       }
+      const auto recurse = [&](const std::string& payload) {
+        if (payload.empty()) {
+          return;
+        }
+        if (payloads != nullptr && std::ranges::find(*payloads, payload) == payloads->end()) {
+          payloads->push_back(payload);
+        }
+        collectShellCommands(payload, out, depth + 1, payloads);
+      };
       for (const auto& command : extractBashCommands(text)) {
         out.push_back(command);
         const std::string base = lower(std::filesystem::path(command).filename().string());
@@ -325,7 +337,7 @@ namespace luciole::ai {
             const bool commandOption = option == "-c"
                 || (option.size() >= 2 && option.front() == '-' && option[1] != '-' && option.contains('c'));
             if (commandOption) {
-              collectShellCommands(segment[i + 1], out, depth + 1);
+              recurse(segment[i + 1]);
               break;
             }
           }
@@ -339,7 +351,7 @@ namespace luciole::ai {
         const std::string base = lower(std::filesystem::path(segment[index]).filename().string());
         if (base == "eval") {
           if (index + 1 < segment.size()) {
-            collectShellCommands(joinWords(segment, index + 1), out, depth + 1);
+            recurse(joinWords(segment, index + 1));
           }
           continue;
         }
@@ -411,6 +423,8 @@ namespace luciole::ai {
             || base == "setsid"
             || base == "stdbuf"
             || base == "watch"
+            || base == "nice"
+            || base == "ionice"
         ) {
           std::unordered_set<std::string> withValue;
           if (base == "exec") {
@@ -419,6 +433,10 @@ namespace luciole::ai {
             withValue = {"-i", "-o", "-e", "--input", "--output", "--error"};
           } else if (base == "watch") {
             withValue = {"-n", "--interval"};
+          } else if (base == "nice") {
+            withValue = {"-n", "--adjustment"};
+          } else if (base == "ionice") {
+            withValue = {"-c", "--class", "-n", "--classdata", "-p", "--pid", "-P", "--pgid", "-u", "--uid"};
           }
           std::size_t i = index + 1;
           while (i < segment.size()) {
@@ -436,7 +454,7 @@ namespace luciole::ai {
           commandIndex = i;
         }
         if (commandIndex < segment.size()) {
-          collectShellCommands(joinWords(segment, commandIndex), out, depth + 1);
+          recurse(joinWords(segment, commandIndex));
         }
       }
     }
@@ -767,105 +785,401 @@ namespace luciole::ai {
       }
       return false;
     }
+
+    bool isBlockedCommand(const std::string& baseLower) {
+      static const std::unordered_set<std::string> blocked{
+          "sudo",   "su",      "doas",   "pkexec",     "fdisk",    "parted", "wipefs",   "sfdisk",
+          "cfdisk", "gdisk",   "sgdisk", "blkdiscard", "shutdown", "reboot", "poweroff", "halt",
+          "init",   "telinit", "mount",  "umount",     "chroot",   "insmod", "modprobe", "sysctl",
+      };
+      if (blocked.contains(baseLower)) {
+        return true;
+      }
+      return baseLower.starts_with("mkfs") || baseLower.starts_with("mkswap");
+    }
+
+    bool isNetworkCommand(const std::string& baseLower) {
+      static const std::unordered_set<std::string> network{
+          "curl", "wget",   "nc",    "ncat",  "netcat", "ssh", "scp",      "sftp",
+          "ftp",  "telnet", "rsync", "socat", "ping",   "dig", "nslookup", "host",
+      };
+      return network.contains(baseLower);
+    }
+
+    // Commands that neither modify files nor execute other programs. Only scripts built exclusively from
+    // these (with paths inside the working directory and no dynamic shell syntax) can be Safe.
+    bool isReadOnlyCommand(const std::string& baseLower) {
+      static const std::unordered_set<std::string> allowed{
+          "cat",  "head",    "tail",     "ls",        "pwd",       "echo",      "printf",    "wc",    "sort",
+          "uniq", "grep",    "egrep",    "fgrep",     "rg",        "find",      "stat",      "file",  "du",
+          "df",   "tree",    "basename", "dirname",   "realpath",  "readlink",  "which",     "type",  "date",
+          "id",   "whoami",  "uname",    "hostname",  "cut",       "tr",        "sed",       "jq",    "diff",
+          "cmp",  "md5sum",  "sha1sum",  "sha224sum", "sha256sum", "sha384sum", "sha512sum", "cksum", "nl",
+          "tac",  "rev",     "comm",     "join",      "paste",     "expand",    "unexpand",  "fold",  "column",
+          "od",   "hexdump", "strings",  "seq",       "yes",       "true",      "false",     "test",  "exit",
+          "set",  "shopt",   "export",   "unset",     "cd",        "read",      "sleep",     ":",
+      };
+      return allowed.contains(baseLower);
+    }
+
+    // Replaces shell comments and quoted literals (single-quoted strings, and double-quoted strings without
+    // expansions) with spaces so scans of "executable" text ignore documentation and literal messages. The
+    // shebang line is a comment.
+    std::string bashExecutableText(const std::string& script) {
+      std::string out;
+      out.reserve(script.size());
+      bool single = false;
+      bool escaped = false;
+      bool wordStart = true;
+      for (std::size_t i = 0; i < script.size(); ++i) {
+        const char c = script[i];
+        if (escaped) {
+          out.push_back(single ? ' ' : c);
+          escaped = false;
+          wordStart = false;
+          continue;
+        }
+        if (c == '\\' && !single) {
+          escaped = true;
+          out.push_back(' ');
+          continue;
+        }
+        if (c == '\'') {
+          single = !single;
+          out.push_back(' ');
+          wordStart = false;
+          continue;
+        }
+        if (single) {
+          out.push_back(c == '\n' ? '\n' : ' ');
+          continue;
+        }
+        if (c == '"') {
+          // A double-quoted string is literal text unless it contains an expansion ($ or a backtick).
+          std::size_t end = i + 1;
+          bool innerEscaped = false;
+          bool expands = false;
+          for (; end < script.size(); ++end) {
+            const char q = script[end];
+            if (innerEscaped) {
+              innerEscaped = false;
+              continue;
+            }
+            if (q == '\\') {
+              innerEscaped = true;
+              continue;
+            }
+            if (q == '"') {
+              break;
+            }
+            if (q == '$' || q == '`') {
+              expands = true;
+            }
+          }
+          if (end >= script.size()) {
+            out.push_back(c);
+            wordStart = false;
+            continue;
+          }
+          if (expands) {
+            for (std::size_t j = i; j <= end; ++j) {
+              out.push_back(script[j]);
+            }
+          } else {
+            for (std::size_t j = i; j <= end; ++j) {
+              out.push_back(script[j] == '\n' ? '\n' : ' ');
+            }
+          }
+          i = end;
+          wordStart = false;
+          continue;
+        }
+        if (c == '#' && wordStart) {
+          while (i < script.size() && script[i] != '\n') {
+            ++i;
+          }
+          if (i < script.size()) {
+            out.push_back('\n');
+          }
+          wordStart = true;
+          continue;
+        }
+        out.push_back(c);
+        wordStart = std::isspace(static_cast<unsigned char>(c)) || c == ';' || c == '|' || c == '&';
+      }
+      return out;
+    }
+
+    bool hasDynamicShellSyntax(const std::string& executable) {
+      return executable.contains('$')
+          || executable.contains('`')
+          || executable.contains('*')
+          || executable.contains('?');
+    }
+
+    bool hasDangerousPattern(const std::string& script) {
+      return regexSearch(
+                 R"(\brm\s+(?:(?:-[A-Za-z]+|--[A-Za-z][A-Za-z-]*)\s+)*(?:-[A-Za-z]*[rR][A-Za-z]*|--recursive)\s+(?:(?:-[A-Za-z]+|--[A-Za-z][A-Za-z-]*)\s+)*(?:--no-preserve-root\s+)?(?:/{1,}(?:\s|$|\*|[)'\";|&])|~(?:\s|$|/|[)'\";|&])))",
+                 script
+             )
+          || regexSearch(R"(\(\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:)", script)
+          || regexSearch(R"((?:>\s*|of=)/dev/(?:sd|nvme|mmcblk|hd|vd|disk)[A-Za-z0-9]*)", script)
+          || regexSearch(R"(\bchmod\s+(?:-R\s+)?(?:777|666)\s+/(?:\s|$|\*))", script);
+    }
+
+    bool bashHasFindActions(const std::string& executable) {
+      return regexSearch(
+          R"(\bfind\b[^\n;|&]*\s(?:-delete|-exec|-execdir|-ok|-okdir|-fprint|-fprintf|-fls)\b)", executable
+      );
+    }
+
+    bool bashHasSedInPlace(const std::string& executable) {
+      return regexSearch(R"(\bsed\b[^\n;|&]*\s(?:-[A-Za-z]*i[A-Za-z]*\b|--in-place\b))", executable);
+    }
+
+    bool pathWithinBase(const std::filesystem::path& base, const std::filesystem::path& candidate) {
+      auto basePart = base.begin();
+      auto targetPart = candidate.begin();
+      for (; basePart != base.end(); ++basePart, ++targetPart) {
+        if (targetPart == candidate.end() || *basePart != *targetPart) {
+          return false;
+        }
+      }
+      return true;
+    }
+
+    void addOutsidePathToken(
+        const std::string& token, const std::filesystem::path& base, std::vector<std::string>& outside
+    ) {
+      if (token.empty() || token.starts_with("/dev/null")) {
+        return;
+      }
+      if (token.starts_with('~')) {
+        addUnique(outside, token);
+        return;
+      }
+      if (token.front() == '/') {
+        if (!pathWithinBase(base, std::filesystem::path(token).lexically_normal())) {
+          addUnique(outside, token);
+        }
+        return;
+      }
+      // Relative tokens only matter when they contain a path separator or are a bare "..".
+      if (token == "..") {
+        addUnique(outside, token);
+        return;
+      }
+      if (!token.contains('/') || token.contains("://") || token.front() == '$') {
+        return;
+      }
+      if (!pathWithinBase(base, (base / std::filesystem::path(token)).lexically_normal())) {
+        addUnique(outside, token);
+      }
+    }
+
+    // Bash path checks use the shell tokenizer so quoted paths keep their meaning while quoted prose
+    // (for example an echo argument) is not mistaken for a path.
+    void collectBashOutsidePaths(
+        const std::string& script, const std::filesystem::path& base, std::vector<std::string>& outside
+    ) {
+      for (const auto& segment : splitBashSegments(script)) {
+        for (const auto& token : segment) {
+          std::size_t start = 0;
+          while (start < token.size()
+                 && (std::isdigit(static_cast<unsigned char>(token[start]))
+                     || token[start] == '<'
+                     || token[start] == '>'
+                     || token[start] == '&')) {
+            ++start;
+          }
+          std::string cleaned = token.substr(start);
+          if (!cleaned.empty() && cleaned.front() == '-') {
+            if (const auto eq = cleaned.find('='); eq != std::string::npos && eq + 1 < cleaned.size()) {
+              cleaned = cleaned.substr(eq + 1);
+            }
+          }
+          while (!cleaned.empty() && (cleaned.front() == '"' || cleaned.front() == '\'')) {
+            cleaned.erase(cleaned.begin());
+          }
+          while (!cleaned.empty() && (cleaned.back() == '"' || cleaned.back() == '\'')) {
+            cleaned.pop_back();
+          }
+          addOutsidePathToken(cleaned, base, outside);
+        }
+      }
+    }
+
+    // Collects path-like tokens that leave `baseDir`: absolute paths outside it, `..` traversal and `~`.
+    void collectOutsidePaths(const std::string& text, const std::string& baseDir, std::vector<std::string>& outside) {
+      const auto base = std::filesystem::path(baseDir).lexically_normal();
+      static const std::regex tokenPattern(R"((?:^|[\s"'=:(,><;|&])([^\s"'`;|&)]+))");
+      for (std::sregex_iterator it(text.begin(), text.end(), tokenPattern), end; it != end; ++it) {
+        addOutsidePathToken((*it)[1].str(), base, outside);
+      }
+    }
+
+    void addOutsidePathRisks(ScriptAssessment& result, const std::vector<std::string>& outside) {
+      for (std::size_t i = 0; i < outside.size() && i < 3; ++i) {
+        addUnique(result.riskPoints, i18n::tr("ai.safety.warning.outside-path", "path", outside[i]));
+      }
+    }
   } // namespace
 
-  SafetyResult
-  checkAiScript(const AiScriptResult& script, const AiConfig& config, const std::string& workingDirectory) {
-    SafetyResult result;
+  ScriptAssessment assessAiScript(const AiScriptResult& script, const std::string& workingDirectory) {
+    ScriptAssessment result;
     if (script.language != "bash" && script.language != "python") {
-      addUnique(result.errors, i18n::tr("ai.safety.error.unsupported-language", "language", script.language));
+      addUnique(result.blockers, i18n::tr("ai.safety.error.unsupported-language", "language", script.language));
+      result.level = ScriptRiskLevel::Blocked;
       return result;
     }
     if (trim(script.script).empty()) {
-      addUnique(result.errors, i18n::tr("ai.error.empty-script"));
+      addUnique(result.blockers, i18n::tr("ai.error.empty-script"));
+      result.level = ScriptRiskLevel::Blocked;
       return result;
     }
-
-    (void)workingDirectory;
-
-    // 禁止的命令：只按配置列表拦截，列表之外的命令全部允许。
-    std::vector<std::string> forbidden;
-    for (const auto& command : config.forbiddenCommands) {
-      const std::string normalized = lower(trim(command));
-      if (!normalized.empty() && std::ranges::find(forbidden, normalized) == forbidden.end()) {
-        forbidden.push_back(normalized);
-      }
-    }
-    const auto isForbidden = [&forbidden](const std::string& command) {
-      const std::string baseLower = lower(std::filesystem::path(command).filename().string());
-      const std::string fullLower = lower(trim(command));
-      return std::ranges::find(forbidden, baseLower) != forbidden.end()
-          || std::ranges::find(forbidden, fullLower) != forbidden.end();
-    };
-
+    // Bash dangerous patterns are checked on executable text so quoted messages and comments cannot trigger
+    // them by accident; nested `sh -c` / `eval` payloads are checked too so quoting cannot hide them. Python has
+    // no such masking and is scanned as written.
+    std::vector<std::string> commands;
+    std::vector<std::string> shellPayloads;
     if (script.language == "bash") {
-      bool warnMove = false, warnCopy = false, warnDelete = false, warnCreate = false, warnPermission = false;
-      std::vector<std::string> executed;
-      collectShellCommands(script.script, executed);
-      for (const auto& command : executed) {
-        if (isForbidden(command)) {
-          addUnique(
-              result.errors,
-              i18n::tr("ai.safety.error.forbidden", "command", std::filesystem::path(command).filename().string())
-          );
-          continue;
-        }
-        const std::string base = std::filesystem::path(command).filename().string();
-        if (base == "mv") {
-          warnMove = true;
-        } else if (base == "cp") {
-          warnCopy = true;
-        } else if (base == "rm" || base == "rmdir") {
-          warnDelete = true;
-        } else if (base == "mkdir" || base == "touch" || base == "install" || base == "ln") {
-          warnCreate = true;
-        } else if (base == "chmod" || base == "chown" || base == "chgrp") {
-          warnPermission = true;
-        }
-      }
-      if (warnDelete) {
-        addUnique(result.warnings, i18n::tr("ai.safety.warning.delete"));
-      }
-      if (warnMove) {
-        addUnique(result.warnings, i18n::tr("ai.safety.warning.move"));
-      }
-      if (warnCopy) {
-        addUnique(result.warnings, i18n::tr("ai.safety.warning.copy"));
-      }
-      if (warnCreate) {
-        addUnique(result.warnings, i18n::tr("ai.safety.warning.mkdir"));
-      }
-      if (warnPermission) {
-        addUnique(result.warnings, i18n::tr("ai.safety.warning.permission"));
-      }
-      if (hasWriteRedirection(script.script)) {
-        addUnique(result.warnings, i18n::tr("ai.safety.warning.write"));
-      }
+      collectShellCommands(script.script, commands, 0, &shellPayloads);
     } else {
-      // Python: 只拦截实际调用的禁止命令（不在禁止列表中的命令均允许）；同时标记文件写入。
-      for (const auto& command : extractPythonCommands(script.script)) {
-        if (isForbidden(command)) {
-          addUnique(
-              result.errors,
-              i18n::tr("ai.safety.error.forbidden", "command", std::filesystem::path(command).filename().string())
-          );
+      commands = extractPythonCommands(script.script);
+    }
+    std::vector<std::string> bashTexts;
+    if (script.language == "bash") {
+      bashTexts.push_back(bashExecutableText(script.script));
+      for (const auto& payload : shellPayloads) {
+        std::string masked = bashExecutableText(payload);
+        if (std::ranges::find(bashTexts, masked) == bashTexts.end()) {
+          bashTexts.push_back(std::move(masked));
         }
       }
-      if (regexSearch(
-              R"((\bopen\s*\([^)]*['"](?:w|a|x|r\+|w\+|a\+)[^)]*\)|\.write_(?:text|bytes)\s*\(|\b(shutil\.(?:copy|copy2|copyfile|move|rmtree|copytree)|os\.(?:remove|unlink|rename|replace|mkdir|makedirs|rmdir|removedirs|chmod|chown|symlink|link|truncate))\s*\())",
-              script.script
-          )) {
-        addUnique(result.warnings, i18n::tr("ai.safety.warning.write"));
+    }
+    const bool dangerous = script.language == "bash"
+        ? std::ranges::any_of(bashTexts, [](const std::string& text) { return hasDangerousPattern(text); })
+        : hasDangerousPattern(script.script);
+    if (dangerous) {
+      addUnique(result.blockers, i18n::tr("ai.safety.error.dangerous"));
+    }
+
+    for (const auto& command : commands) {
+      const std::string base = lower(std::filesystem::path(command).filename().string());
+      if (isBlockedCommand(base)) {
+        addUnique(
+            result.blockers,
+            i18n::tr("ai.safety.error.forbidden", "command", std::filesystem::path(command).filename().string())
+        );
       }
     }
 
-    if (script.riskLevel == "high") {
-      addUnique(result.warnings, i18n::tr("ai.safety.warning.risk-high"));
+    if (result.blockers.empty()) {
+      std::error_code ec;
+      const auto canonicalBase =
+          std::filesystem::weakly_canonical(std::filesystem::absolute(std::filesystem::path(workingDirectory), ec), ec);
+      const std::string baseDir = ec ? workingDirectory : canonicalBase.generic_string();
+      std::vector<std::string> outside;
+
+      if (script.language == "bash") {
+        bool warnMove = false, warnCopy = false, warnDelete = false, warnCreate = false, warnPermission = false;
+        for (const auto& command : commands) {
+          const std::string base = lower(std::filesystem::path(command).filename().string());
+          if (isBlockedCommand(base)) {
+            continue;
+          }
+          if (base == "mv") {
+            warnMove = true;
+          } else if (base == "cp") {
+            warnCopy = true;
+          } else if (base == "rm" || base == "rmdir") {
+            warnDelete = true;
+          } else if (base == "mkdir" || base == "touch" || base == "install" || base == "ln") {
+            warnCreate = true;
+          } else if (base == "chmod" || base == "chown" || base == "chgrp") {
+            warnPermission = true;
+          }
+          if (isNetworkCommand(base)) {
+            addUnique(result.riskPoints, i18n::tr("ai.safety.warning.network"));
+          }
+          if (!isReadOnlyCommand(base)) {
+            addUnique(result.riskPoints, i18n::tr("ai.safety.warning.unknown-command", "command", base));
+          }
+        }
+        if (warnDelete) {
+          addUnique(result.riskPoints, i18n::tr("ai.safety.warning.delete"));
+        }
+        if (warnMove) {
+          addUnique(result.riskPoints, i18n::tr("ai.safety.warning.move"));
+        }
+        if (warnCopy) {
+          addUnique(result.riskPoints, i18n::tr("ai.safety.warning.copy"));
+        }
+        if (warnCreate) {
+          addUnique(result.riskPoints, i18n::tr("ai.safety.warning.mkdir"));
+        }
+        if (warnPermission) {
+          addUnique(result.riskPoints, i18n::tr("ai.safety.warning.permission"));
+        }
+        if (hasWriteRedirection(script.script) || std::ranges::any_of(shellPayloads, [](const std::string& payload) {
+              return hasWriteRedirection(payload);
+            })) {
+          addUnique(result.riskPoints, i18n::tr("ai.safety.warning.write"));
+        }
+        for (const auto& executable : bashTexts) {
+          if (bashHasFindActions(executable)) {
+            addUnique(result.riskPoints, i18n::tr("ai.safety.warning.find-actions"));
+          }
+          if (bashHasSedInPlace(executable)) {
+            addUnique(result.riskPoints, i18n::tr("ai.safety.warning.sed-inplace"));
+          }
+          if (hasDynamicShellSyntax(executable)) {
+            addUnique(result.riskPoints, i18n::tr("ai.safety.warning.dynamic"));
+          }
+        }
+        const auto basePath = std::filesystem::path(baseDir);
+        collectBashOutsidePaths(script.script, basePath, outside);
+        for (const auto& payload : shellPayloads) {
+          collectBashOutsidePaths(payload, basePath, outside);
+        }
+        addOutsidePathRisks(result, outside);
+      } else {
+        addUnique(result.riskPoints, i18n::tr("ai.safety.warning.python-arbitrary"));
+        if (regexSearch(
+                R"((\bopen\s*\([^)]*['"](?:w|a|x|r\+|w\+|a\+)[^)]*\)|\.write_(?:text|bytes)\s*\(|\b(shutil\.(?:copy|copy2|copyfile|move|rmtree|copytree)|os\.(?:remove|unlink|rename|replace|mkdir|makedirs|rmdir|removedirs|chmod|chown|symlink|link|truncate))\s*\())",
+                script.script
+            )) {
+          addUnique(result.riskPoints, i18n::tr("ai.safety.warning.write"));
+        }
+        if (regexSearch(
+                R"((\bos\.(?:remove|unlink|rmdir|removedirs)\s*\(|\bshutil\.rmtree\s*\(|\.unlink\s*\())", script.script
+            )) {
+          addUnique(result.riskPoints, i18n::tr("ai.safety.warning.delete"));
+        }
+        if (regexSearch(
+                R"(\b(?:import|from)\s+(?:socket|urllib|http|requests|ftplib|telnetlib|smtplib|paramiko)\b)",
+                script.script
+            )) {
+          addUnique(result.riskPoints, i18n::tr("ai.safety.warning.network"));
+        }
+        collectOutsidePaths(script.script, baseDir, outside);
+        addOutsidePathRisks(result, outside);
+      }
+
+      if (script.riskLevel == "high") {
+        addUnique(result.riskPoints, i18n::tr("ai.safety.warning.risk-high"));
+      } else if (script.riskLevel == "medium") {
+        addUnique(result.riskPoints, i18n::tr("ai.safety.warning.risk-medium"));
+      }
     }
-    if (!result.warnings.empty() || script.riskLevel != "low") {
-      addUnique(result.warnings, i18n::tr("ai.safety.warning.dry-run"));
+
+    if (!result.blockers.empty()) {
+      result.level = ScriptRiskLevel::Blocked;
+    } else if (!result.riskPoints.empty()) {
+      result.level = ScriptRiskLevel::Risky;
+    } else {
+      result.level = ScriptRiskLevel::Safe;
     }
-    result.allowed = result.errors.empty();
     return result;
   }
 

@@ -1,11 +1,14 @@
 #pragma once
 
+#if LUCIOLE_WITH_AI
 #include "ai/ai_types.h"
+#endif
 #include "config/settings.h"
 #include "ui/controls/flex.h"
 
 #include <functional>
 #include <map>
+#include <optional>
 
 class Button;
 class Input;
@@ -17,11 +20,18 @@ class Select;
 
 class SettingsDialog final : public Flex {
 public:
+#if LUCIOLE_WITH_AI
   SettingsDialog(
       std::function<void(luciole::OverrideEdit)> change, std::function<void()> reset, std::function<void()> close,
       std::function<void()> clearThumbnails, bool compositorSupportsSSD, luciole::ai::AiConfig aiConfig,
       std::function<bool(const luciole::ai::AiConfig&, std::string&)> saveAi
   );
+#else
+  SettingsDialog(
+      std::function<void(luciole::OverrideEdit)> change, std::function<void()> reset, std::function<void()> close,
+      std::function<void()> clearThumbnails, bool compositorSupportsSSD
+  );
+#endif
   void sync(
       const luciole::BrowserSettings& settings, const luciole::BrowserSettings& inherited, bool busy,
       const std::string& error, bool clearingThumbnails = false
@@ -52,6 +62,7 @@ private:
   void addFilePickerPage();
   void addKeybinds();
   void addAiPage();
+#if LUCIOLE_WITH_AI
   void addAiRow(const std::string& title, const std::string& subtitle, std::unique_ptr<Node> control);
   void addAiInput(
       const std::string& title, const std::string& subtitle, const std::string& placeholder, bool password,
@@ -63,8 +74,11 @@ private:
       const std::function<bool(const luciole::ai::AiConfig&)>& getter,
       std::function<void(luciole::ai::AiConfig&, bool)> setter
   );
-  void updateAi(const std::function<void(luciole::ai::AiConfig&)>& mutate);
+  bool updateAi(const std::function<void(luciole::ai::AiConfig&)>& mutate);
+  // Pushes any pending text edits in the AI inputs into `m_ai`; false when validation/save failed.
+  bool commitAiInputs();
   void syncAi();
+#endif
   void syncKeybinds();
   void selectKeybindScope(std::size_t selected);
   void addBool(luciole::PreferenceKey<bool> key, const std::string& title, const std::string& subtitle = {});
@@ -95,9 +109,17 @@ private:
   void disarmReset();
   std::function<void(luciole::OverrideEdit)> m_change;
   std::function<void()> m_resetAll;
+#if LUCIOLE_WITH_AI
   std::function<bool(const luciole::ai::AiConfig&, std::string&)> m_saveAi;
   luciole::ai::AiConfig m_ai;
+  Select* m_aiProfileSelect = nullptr;
+  Button* m_aiProfileDelete = nullptr;
   std::vector<std::function<void()>> m_aiRows;
+  std::vector<std::function<void(luciole::ai::AiConfig&)>> m_aiInputAppliers;
+  // Last committed state of the selected profile: pressing "+" after editing fields copies the edits
+  // into a new profile and restores this profile, so earlier profiles are never overwritten.
+  std::optional<luciole::ai::AiProfile> m_aiProfileBase;
+#endif
   luciole::BrowserSettings m_current;
   luciole::BrowserSettings m_inherited;
   Label* m_title = nullptr;

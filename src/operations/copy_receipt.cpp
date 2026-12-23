@@ -294,7 +294,7 @@ std::shared_ptr<const luciole::CopyEffect>
 luciole::CopyEffect::afterMove(bool hidden, const std::map<std::string, int>& parents, bool exchanged) const {
   auto tree = std::make_shared<transfer::Tree>(*m_tree);
   const auto current = statFd(m_storage->item.get());
-  revisions()->renamed(tree->metadata, current, exchanged);
+  revisions()->renamed(tree->metadata, current, exchanged, luciole::renameUpdatesDirectoryTimes(m_storage->item.get()));
   tree->metadata = current;
   ++m_storage->generation;
   auto result = std::shared_ptr<const CopyEffect>(new CopyEffect(m_destination, m_storage, tree, hidden));

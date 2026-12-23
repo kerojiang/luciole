@@ -6,9 +6,10 @@
 
 namespace luciole::ai {
 
-  // Static safety review of a generated script against AiConfig. Paths outside the working directory are
-  // allowed; `workingDirectory` is kept for callers and no longer restricts path checks.
-  // Any entry in `errors` blocks both dry-run and real execution; `warnings` are shown to the user.
-  SafetyResult checkAiScript(const AiScriptResult& script, const AiConfig& config, const std::string& workingDirectory);
+  // Local static risk assessment of a model-generated script. The verdict never trusts the model's own
+  // riskLevel: Safe means only read-only whitelisted commands whose paths stay inside `workingDirectory`
+  // (may run without confirmation); Risky lists every concrete risk point (the user sees them and must
+  // confirm); Blocked (privilege escalation, system/disk destruction) is refused outright.
+  ScriptAssessment assessAiScript(const AiScriptResult& script, const std::string& workingDirectory);
 
 } // namespace luciole::ai
