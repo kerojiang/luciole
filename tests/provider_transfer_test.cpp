@@ -1519,6 +1519,16 @@ int main(int argc, char** argv) {
           "sftp://server/files", "nfs://server/export"}) {
       TEST_CHECK(transferLocationSupported(Location::fromUri(uri)));
     }
+    // Remote upload destinations publish directly under their final name; local and AFC destinations still stage.
+    for (const auto* uri :
+         {"smb://server/share", "dav://server/files", "davs://server/files", "dav+sd://server/_webdav._tcp.local",
+          "davs+sd://server/_webdavs._tcp.local", "ftp://server/files", "ftps://server/files", "ftpis://server/files",
+          "sftp://server/files", "nfs://server/export", "mtp://SAMSUNG_Android_R58M/Internal%20storage/Download"}) {
+      TEST_CHECK(transferDirectDestination(Location::fromUri(uri)));
+    }
+    for (const auto* uri : {"file:///tmp", "afc://Phone:1/", "afc://Phone:3/org.App", "gphoto2://Canon_EOS/store"}) {
+      TEST_CHECK(!transferDirectDestination(Location::fromUri(uri)));
+    }
     // Common WebDAV spellings map onto the GVfs dav:// and davs:// schemes.
     TEST_CHECK(Location::fromUri("webdav://server/files").uri() == "dav://server/files");
     TEST_CHECK(Location::fromUri("webdavs://server/files").uri() == "davs://server/files");

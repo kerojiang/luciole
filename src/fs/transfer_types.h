@@ -22,6 +22,9 @@ namespace luciole {
   bool transferDeviceDestination(const Location& location);
   // Folders a transfer can publish into, for at least some sources.
   bool transferDestinationSupported(const Location& location);
+  // Destinations published by writing directly under the final name, without a staging folder: devices, and remote
+  // providers that cannot safely rename a staged sibling into place.
+  bool transferDirectDestination(const Location& location);
   // Whether a transfer can read `source` and publish it in `destination`; never performs remote I/O.
   bool transferSupported(const Location& source, const Location& destination);
 

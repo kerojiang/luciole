@@ -3289,6 +3289,7 @@
       "staging-remains": "{path} 中仍有暂存数据",
       "symlink-failed": "无法创建符号链接",
       "symlink-namespace": "符号链接及其目标必须位于同一本地或 SFTP 服务器命名空间。",
+      "symlink-unsupported": "无法将符号链接传输到此远程目标。",
       "too-many-sources": "传输源项目过多。",
       "unsupported-location": "此传输仅限于受支持的本地、设备或已挂载的远程位置。"
     },

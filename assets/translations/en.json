@@ -3290,6 +3290,7 @@
       "staging-remains": "Staging data remains in {path}",
       "symlink-failed": "Could not create symbolic link",
       "symlink-namespace": "Symbolic links require the same local or SFTP server namespace.",
+      "symlink-unsupported": "Symbolic links cannot be transferred to this remote destination.",
       "too-many-sources": "Too many transfer sources.",
       "unsupported-location": "This transfer requires supported local, device or mounted remote locations."
     },

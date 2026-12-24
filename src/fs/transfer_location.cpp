@@ -144,6 +144,21 @@ bool luciole::transferDestinationSupported(const Location& location) {
   return transferLocationSupported(location) || transferDeviceDestination(location);
 }
 
+bool luciole::transferDirectDestination(const Location& location) {
+  if (transferDeviceDestination(location)) {
+    return true;
+  }
+  const auto scheme = plainScheme(location);
+  if (!scheme) {
+    return false;
+  }
+  return g_ascii_strcasecmp(scheme->c_str(), "smb") == 0
+      || g_ascii_strcasecmp(scheme->c_str(), "nfs") == 0
+      || g_ascii_strcasecmp(scheme->c_str(), "sftp") == 0
+      || davScheme(*scheme)
+      || ftpScheme(*scheme);
+}
+
 bool luciole::transferSupported(const Location& source, const Location& destination) {
   if (transferDeviceDestination(destination)) {
     const auto a = parsed(source), b = parsed(destination);

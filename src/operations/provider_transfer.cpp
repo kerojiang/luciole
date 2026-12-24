@@ -431,16 +431,20 @@ namespace {
       }
     }
   }
-  // Reject unsupported names and types throughout a device tree before starting publication.
-  void validateDeviceTree(const Tree& tree, const Location& target, const CancelToken& token) {
+  // Reject unsupported names and types throughout an upload tree before starting publication.
+  void validateUploadTree(
+      const Tree& tree, const Location& target, const CancelToken& token, bool allowSymlinks,
+      std::string_view symlinkKey
+  ) {
     check(token);
     destinationName(*target.parent(), *target.basename());
-    if (readIsSymlink(tree.captured.get())
-        || g_file_info_get_file_type(tree.captured.get()) == G_FILE_TYPE_SYMBOLIC_LINK) {
-      fail(FileErrorKind::Unsupported, "transfer.provider.device-symlink");
+    if (!allowSymlinks
+        && (readIsSymlink(tree.captured.get())
+            || g_file_info_get_file_type(tree.captured.get()) == G_FILE_TYPE_SYMBOLIC_LINK)) {
+      fail(FileErrorKind::Unsupported, symlinkKey);
     }
     for (const auto& child : tree.children) {
-      validateDeviceTree(child, target.child(*child.source.basename()), token);
+      validateUploadTree(child, target.child(*child.source.basename()), token, allowSymlinks, symlinkKey);
     }
   }
   void eraseSource(const Location& source, GFileInfo* captured, const CancelToken& token) {
@@ -820,6 +824,23 @@ struct luciole::ProviderTransfer::State {
     const auto* destination = infoString(parent, G_FILE_ATTRIBUTE_ID_FILESYSTEM);
     return source && destination && *source && std::string_view(source) == destination;
   }
+  bool ftpDestination(const Location& location) {
+    const auto* scheme = g_uri_peek_scheme(location.uri().c_str());
+    return scheme
+        && (g_ascii_strcasecmp(scheme, "ftp") == 0
+            || g_ascii_strcasecmp(scheme, "ftps") == 0
+            || g_ascii_strcasecmp(scheme, "ftpis") == 0);
+  }
+  // Devices cannot rename or replace objects; gvfs FTP reports a cross-folder move as success while dropping the item.
+  // SMB, NFS, WebDAV and SFTP publish directly as well, so every remote upload uses one direct publication path.
+  bool directRemoteDestination(const Location& location) {
+    return transferDirectDestination(location) && !transferDeviceDestination(location);
+  }
+  // GVfs NFS and SFTP backends can create symbolic links on the server; the other direct upload protocols reject them.
+  bool uploadAllowsSymlinks(const Location& location) {
+    const auto* scheme = g_uri_peek_scheme(location.uri().c_str());
+    return scheme && (g_ascii_strcasecmp(scheme, "nfs") == 0 || g_ascii_strcasecmp(scheme, "sftp") == 0);
+  }
   // A Move within one remote mount renames on the server. GIO's move without fallback renames atomically or changes
   // nothing, so any failure but cancellation returns false and the caller stages a copy instead. History proofs are
   // taken from the source before the rename, since the renamed item is the same object; checked by serverRename in
@@ -827,6 +848,14 @@ struct luciole::ProviderTransfer::State {
   bool serverMove(Node& node, GFileInfo* parent, const Location& target, const CancelToken& token) {
     if (actionFor(node) != TransferAction::Move || !sameRemoteMount(node, parent)) {
       return false;
+    }
+    if (ftpDestination(node.parent)) {
+      const auto sourceParent = node.source.parent();
+      const auto targetParent = target.parent();
+      if (!sourceParent || !targetParent || sourceParent->uri() != targetParent->uri()) {
+        // A cross-folder move loses the item on gvfs FTP; copy and source removal handles that case.
+        return false;
+      }
     }
     auto operation = operationHistory ? operationHistory->prepareProvider(node.source, target, node.source) : nullptr;
     auto proof = prepareHistory(node, target, node.source, false, token);
@@ -886,13 +915,134 @@ struct luciole::ProviderTransfer::State {
     }
   }
 
+  // Remote symbolic links are created directly under the final name; only a replaced destination is backed up in a
+  // local temporary folder before it is removed.
+  void
+  uploadLink(Node& node, const Location& target, GFileInfo* parent, GFileInfo* existing, const CancelToken& token) {
+    const auto path = transferLinkTarget(node.source, node.parent);
+    if (!path) {
+      throwFileError(FileErrorKind::Unsupported, i18n::tr("transfer.provider.symlink-namespace"));
+    }
+    if (existing && std::ranges::any_of(request.sources, [&](const Location& selected) {
+          return transferLocationsEqual(selected, target) || transferLocationInside(selected, target);
+        })) {
+      fail(FileErrorKind::WouldRecurse, "transfer.provider.destination-contains-source");
+    }
+    std::optional<Location> stage;
+    std::optional<Tree> previous;
+    std::optional<Location> recovery;
+    bool verified = false;
+    const auto validateParent = [&] { unchanged(parent, info(node.parent, token).get(), false); };
+    try {
+      if (existing) {
+        GError* error = nullptr;
+        const luciole::GString temp(g_dir_make_tmp("luciole-mtp-XXXXXX", &error));
+        if (!temp) {
+          fail(error);
+        }
+        stage = Location::fromPath(temp.get());
+        std::size_t count = 0;
+        previous = capture(target, token, count);
+        unchanged(existing, previous->captured.get());
+        const auto folder = stage->child("previous");
+        mkdir(folder, token);
+        recovery = folder.child(*target.basename());
+        std::atomic<std::uint64_t> preparationBytes{0};
+        copy(*previous, *recovery, token, preparationBytes, {.privatePreparation = true});
+        validate(*previous, token);
+      }
+      unchanged(node.captured.get(), info(node.source, token).get(), false);
+      validateParent();
+      if (previous) {
+        validate(*previous, token);
+        check(token);
+        // Once deletion is attempted, the original destination may be gone. Keep its local copy on any failure.
+        node.published = true;
+        removeSource(*previous, token);
+        validateParent();
+      }
+      if (info(target, token, true)) {
+        fail(FileErrorKind::Changed, "transfer.provider.previous-changed");
+      }
+      check(token);
+      node.published = true;
+      GError* error = nullptr;
+      if (!g_file_make_symbolic_link(gioFile(target).get(), path->c_str(), gioCancellable(token), &error)) {
+        fail(error, i18n::tr("transfer.provider.symlink-failed"));
+      }
+      const auto written = info(target, token);
+      if (!readIsSymlink(written.get())
+          || g_strcmp0(g_file_info_get_symlink_target(written.get()), path->c_str()) != 0) {
+        throwFileError(FileErrorKind::Changed, i18n::tr("transfer.provider.symlink-failed"));
+      }
+      unchanged(node.captured.get(), info(node.source, token).get(), false);
+      validateParent();
+      node.result.destination = target;
+      node.result.outcome = TransferOutcome::Linked;
+      node.result.error.reset();
+      node.destinationStamp.reset(g_file_info_dup(written.get()));
+      verified = true;
+      if (operationHistory && !node.inCreated) {
+        operationHistory->published(operationHistory->prepareProvider(node.source, target, target));
+      }
+    } catch (...) {
+      auto error = currentFileError();
+      if (node.published) {
+        node.result.destination = target;
+        if (!verified) {
+          if (!existing && directRemoteDestination(node.parent)) {
+            // A failed direct write to a new remote target created only this job's partial copy; remove it so the
+            // destination keeps nothing incomplete, then report a plain failure.
+            try {
+              cleanup(target);
+              node.published = false;
+              node.result.destination.reset();
+            } catch (...) {
+              error.message =
+                  withPathNote(error.message, "transfer.provider.device-publication-uncertain", target.uri());
+            }
+          } else {
+            error.message = withPathNote(error.message, "transfer.provider.device-publication-uncertain", target.uri());
+          }
+        }
+      }
+      if (stage) {
+        if (existing && node.published) {
+          error.message = withPathNote(error.message, kPreviousRemainsKey, recovery->uri());
+        } else {
+          try {
+            cleanup(*stage);
+          } catch (...) {
+            error.message = withPathNote(error.message, "transfer.provider.staging-remains", stage->uri());
+          }
+        }
+      }
+      throw FileErrorException(std::move(error));
+    }
+    if (stage) {
+      try {
+        cleanup(*stage);
+      } catch (...) {
+        auto error = currentFileError();
+        error.message = withPathNote(error.message, "transfer.provider.staging-remains", stage->uri());
+        throw FileErrorException(std::move(error));
+      }
+    }
+  }
+
   // MTP can upload a native file under its final name even when the device cannot rename or copy objects.
+  // Remote destinations (FTP, SMB, NFS, WebDAV and SFTP) use the same path: publishing directly avoids a staged
+  // sibling rename that some servers cannot perform.
   // Prepare same-device sources and replacements locally before mutating the destination.
-  void uploadDevice(
+  void uploadDirect(
       Node& node, const Location& target, GFileInfo* parent, GFileInfo* existing, const CancelToken& token,
       std::atomic<std::uint64_t>& bytes, const transfer::Work* observers
   ) {
     const auto action = actionFor(node);
+    if (action == TransferAction::Link) {
+      uploadLink(node, target, parent, existing, token);
+      return;
+    }
     if (existing && std::ranges::any_of(request.sources, [&](const Location& selected) {
           return transferLocationsEqual(selected, target) || transferLocationInside(selected, target);
         })) {
@@ -901,7 +1051,11 @@ struct luciole::ProviderTransfer::State {
     std::size_t count = 0;
     auto source = capture(node.source, token, count, 0, listedFacts(node.source, node.captured.get()));
     unchanged(node.captured.get(), source.captured.get());
-    validateDeviceTree(source, target, token);
+    validateUploadTree(
+        source, target, token, uploadAllowsSymlinks(node.parent),
+        transferDeviceDestination(node.parent) ? "transfer.provider.device-symlink"
+                                               : "transfer.provider.symlink-unsupported"
+    );
     std::optional<Location> stage;
     std::optional<Tree> prepared, previous;
     std::optional<Location> recovery;
@@ -977,7 +1131,20 @@ struct luciole::ProviderTransfer::State {
       if (node.published) {
         node.result.destination = target;
         if (!verified) {
-          error.message = withPathNote(error.message, "transfer.provider.device-publication-uncertain", target.uri());
+          if (directRemoteDestination(node.parent) && !existing) {
+            // A failed upload to a new remote target created only this job's partial copy; remove it so the
+            // destination keeps nothing incomplete, then report a plain failure.
+            try {
+              cleanup(target);
+              node.published = false;
+              node.result.destination.reset();
+            } catch (...) {
+              error.message =
+                  withPathNote(error.message, "transfer.provider.device-publication-uncertain", target.uri());
+            }
+          } else {
+            error.message = withPathNote(error.message, "transfer.provider.device-publication-uncertain", target.uri());
+          }
         }
       }
       if (stage) {
@@ -1372,8 +1539,8 @@ struct luciole::ProviderTransfer::State {
         download(node, target, parent.get(), existing.get(), *nativeCopies);
         return;
       }
-      if (transferDeviceDestination(node.parent)) {
-        uploadDevice(node, target, parent.get(), existing.get(), token, bytes, nativeCopies);
+      if (transferDirectDestination(node.parent)) {
+        uploadDirect(node, target, parent.get(), existing.get(), token, bytes, nativeCopies);
         return;
       }
       Fd nativeParent;
