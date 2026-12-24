@@ -1117,7 +1117,7 @@ namespace {
     TEST_CHECK(service.extract(location(truncated), location(dest)));
     wait(service, pump);
     TEST_CHECK(service.error() && !fs::exists(dest));
-    // libarchive reports some truncated ZIP headers without a message; those read as damaged, not a backend failure.
+    // Truncated input must always read as damaged, never as a backend failure or raw libarchive text.
     const auto zip = fixture.root / "truncated-source.zip";
     makeArchive(zip, {{"d/", {}, {}, AE_IFDIR}, {"d/file", std::string(512, 'x'), {}}}, ARCHIVE_FORMAT_ZIP);
     const auto bytes = read(zip);
@@ -1128,8 +1128,9 @@ namespace {
       TEST_CHECK(service.inspect(location(cut)));
       wait(service, pump);
       if (service.error()) {
-        TEST_CHECK(service.error()->message != i18n::tr("archive.error.backend-failed"));
-        damaged = damaged || service.error()->message == i18n::tr("archive.error.damaged");
+        TEST_CHECK(service.error()->message == i18n::tr("archive.error.damaged"));
+        TEST_CHECK(service.error()->kind == luciole::FileErrorKind::InvalidArgument);
+        damaged = true;
       }
     }
     TEST_CHECK(damaged);

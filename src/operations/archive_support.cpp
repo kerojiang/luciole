@@ -281,15 +281,18 @@ namespace luciole::archive_work {
     const Fd parent = opened(::open(path.parent_path().c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
     return {path.parent_path().native(), name};
   }
+  // libarchive messages are untranslated backend text that varies between releases (for example 3.8.12 reports
+  // "Truncated ZIP file header" while older releases report nothing for the same input). Every read failure that
+  // did not come from our own callbacks (work.failure) means the input could not be parsed, so report it as damaged.
   [[noreturn]] void archiveError(struct archive* value, Work& work, bool reading) {
     if (work.failure) {
       std::rethrow_exception(work.failure);
     }
-    if (const char* message = archive_error_string(value)) {
-      throwFileError(FileErrorKind::Other, message);
-    }
     if (reading) {
       throwFileError(FileErrorKind::InvalidArgument, i18n::tr("archive.error.damaged"));
+    }
+    if (const char* message = archive_error_string(value)) {
+      throwFileError(FileErrorKind::Other, message);
     }
     throwFileError(FileErrorKind::Other, i18n::tr("archive.error.backend-failed"));
   }

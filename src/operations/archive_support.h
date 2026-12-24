@@ -119,7 +119,8 @@ namespace luciole::archive_work {
   std::string parentName(const std::string& path);
   std::string native(const Location& location);
   std::pair<std::string, std::string> destinationParts(const Location& destination);
-  // reading: libarchive fails without a message mostly on damaged or truncated input.
+  // reading: failures not caused by our own read callbacks mean damaged or truncated input; they always report
+  // archive.error.damaged regardless of whether libarchive supplies a message.
   [[noreturn]] void archiveError(struct archive* value, Work& work, bool reading = false);
   void requireArchive(int status, struct archive* value, Work& work, bool reading = false);
 } // namespace luciole::archive_work
