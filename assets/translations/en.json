@@ -300,7 +300,11 @@
       "temp-file": "Could not create the temporary script: {detail}",
       "too-many-actions": "The model returned too many actions in one reply (limit: {limit}).",
       "unsupported-language": "Unsupported script language: {language}",
-      "profile-save": "Could not save the AI profile: {detail}"
+      "profile-save": "Could not save the AI profile: {detail}",
+      "already-exists": "Target already exists: {path}",
+      "invalid-name": "Invalid name: {name}",
+      "missing-destination": "Missing destination path.",
+      "missing-search": "Missing search pattern or query."
     },
     "safety": {
       "error": {
@@ -360,7 +364,22 @@
         "delete-ok": "Moved {path} to Trash",
         "delete-failed": "Could not delete {path}: {detail}",
         "delete-cancelled": "Deletion cancelled: {path}",
-        "script-cancelled": "Script execution cancelled."
+        "script-cancelled": "Script execution cancelled.",
+        "copy-failed": "Copy failed: {path} ({detail})",
+        "copy-ok": "Copied {path} to {destination}",
+        "edit-failed": "Edit failed: {path} ({detail})",
+        "edit-ok": "Edited {path} ({bytes} bytes)",
+        "mkdir-failed": "Create folder failed: {path} ({detail})",
+        "mkdir-ok": "Created folder {path}",
+        "move-failed": "Move failed: {path} ({detail})",
+        "move-ok": "Moved {path} to {destination}",
+        "rename-failed": "Rename failed: {path} ({detail})",
+        "rename-ok": "Renamed {path} to {destination}",
+        "search-failed": "Search failed: {path} ({detail})",
+        "search-ok": "Found {count} matches under {path}",
+        "web-search-ok": "Web search for \"{query}\" returned {count} results.",
+        "web-search-failed": "Web search failed: {detail}",
+        "web-search-empty": "Web search for \"{query}\" returned no results."
       },
       "copied": "Copied to clipboard",
       "script-meta": "{language} script",
@@ -379,7 +398,49 @@
       "attachment-file": "File: {name}",
       "attachment-remove": "Remove attachment",
       "attachment-clipboard-failed": "Could not read an image or files from the clipboard",
-      "attachment-only-prompt": "Please look at the attached files."
+      "attachment-only-prompt": "Please look at the attached files.",
+      "retry": "Retry",
+      "retry-hint": "Request failed.",
+      "usage": "Tokens: {prompt} prompt + {completion} completion = {total}",
+      "plan-title": "Plan ({count} steps)",
+      "translate": "Translate the text or images in the input box (the model detects the source language)",
+      "translate-empty": "Type text or add an image/file attachment to translate first.",
+      "translate-prompt": "Detect the source language and translate it. If the input is a single word, also include its phonetic transcription (or pronunciation), collocations, and example sentences. If it is a sentence or document, do not include phonetics; include the original text alongside the translation.\n{text}",
+      "retrying": "Retrying...",
+      "file-path-empty": "Enter a file path first.",
+      "file-picker": "Choose a file from the current directory as an attachment",
+      "file-picker-empty": "This directory is empty",
+      "plan": {
+        "collapse": "Collapse",
+        "expand": "Expand"
+      },
+      "continue": "Continue",
+      "continue-hint": "Step limit reached; continue the current task",
+      "regenerate": "Regenerate",
+      "edit-message": "Edit",
+      "upload-preview": "Attachments to upload: {files}",
+      "continuing": "Continuing task...",
+      "regenerating": "Regenerating...",
+      "edit-hint": "Loaded your previous message. Edit it and press Send.",
+      "web-search-empty": "Enter a search query first.",
+      "web-searching": "Searching the web: {query}",
+      "web-search-off": "Web search is disabled in settings.",
+      "usage-cached": "cache hit {cached}"
+    },
+    "plan": {
+      "read": "Read {path}",
+      "read-image": "Read image {path}",
+      "list": "List folder {path}",
+      "search": "Search {path}",
+      "write": "Write {path}",
+      "edit": "Edit {path}",
+      "mkdir": "Create folder {path}",
+      "move": "Move {path} → {destination}",
+      "copy": "Copy {path} → {destination}",
+      "rename": "Rename {path} → {destination}",
+      "delete": "Delete {path} (to Trash)",
+      "script": "Run script ({language})",
+      "web-search": "Web search: {query}"
     },
     "tool": {
       "error-missing": "Path does not exist",
@@ -388,21 +449,56 @@
       "error-binary": "Binary file",
       "error-encoding": "File is not valid UTF-8 text and cannot be read",
       "error-io": "I/O error",
-      "truncated": "… (truncated to the first {bytes} bytes)"
+      "truncated": "… (truncated to the first {bytes} bytes)",
+      "error-range": "Line offset {offset} is out of bounds.",
+      "range-truncated": "… (output truncated at {bytes} bytes)",
+      "search-truncated": "… (stopped after {limit} results)",
+      "list-truncated": "... (showing {shown} of {total} entries; next page offset={offset})",
+      "list-empty-range": "... (offset out of range, {total} entries in total)",
+      "error-regex": "Invalid regular expression: {query}"
     },
     "status": {
-      "running": "Running script…"
+      "running": "Running script…",
+      "copying": "Copying…",
+      "moving": "Moving…",
+      "renaming": "Renaming…"
     },
     "attachment": {
       "error": {
         "read": "Could not read file: {path}",
-        "unsupported-image": "Unsupported image format: {name} (PNG, JPEG, WebP and GIF are supported)",
-        "unsupported": "Unsupported file type: {name} (only text files and PNG/JPEG/WebP/GIF images are supported)",
+        "unsupported-image": "Unsupported image format: {name} (PNG, JPEG, WebP and GIF are supported; convert HEIC/AVIF first)",
+        "unsupported": "Unsupported file type: {name} (UTF-8 text <=256KB, PDF/DOC/DOCX/ODT/EPUB, PNG/JPEG/WebP/GIF <=8MB; HEIC and audio/video are not supported)",
         "too-large": "File too large: {name} ({size} bytes, limit {limit} bytes)",
         "too-many": "Too many attachments (limit {limit})",
         "not-found": "File not found: {path}",
         "is-directory": "Cannot attach a folder: {path}"
       }
+    },
+    "context": {
+      "trimmed": "Earlier messages were trimmed to fit the context budget."
+    },
+    "sandbox": {
+      "unavailable": "bubblewrap (bwrap) is unavailable; the script runs without a sandbox."
+    },
+    "session": {
+      "attachment": "Attachment: {name}",
+      "created": "New conversation created.",
+      "delete": "Delete",
+      "deleted": "Conversation deleted.",
+      "export": "Export",
+      "export-failed": "Export failed: {detail}",
+      "exported": "Exported session to {path}",
+      "new": "New",
+      "role-assistant": "Assistant",
+      "role-tool": "Tool result",
+      "role-user": "User",
+      "tool-calls": "Tool calls: {tools}",
+      "untitled": "Untitled session",
+      "missing": "current session not found",
+      "switched": "Switched to session: {title}"
+    },
+    "knowledge": {
+      "context-header": "[Local knowledge: {path}]"
     }
   },
   "app": {
@@ -833,7 +929,8 @@
       "source-replaced": "The source was moved or replaced. Close this dialog and choose it again.",
       "template-changed": "The template changed.",
       "template-changed-reopen": "The template changed. Close this dialog and choose it again.",
-      "unsupported-folder": "Choose a local or administrator folder."
+      "unsupported-folder": "Choose a local or administrator folder.",
+      "replace-file": "Only regular files can be replaced."
     },
     "stage": {
       "cancelled": "Creation cancelled.",
@@ -2018,7 +2115,7 @@
   "settings": {
     "ai": {
       "api-key": {
-        "hint": "Stored in config.toml. Environment variables are not used.",
+        "hint": "Stored in plaintext in config.toml (mode 0600, owner only). Environment variables are not used.",
         "label": "API key",
         "placeholder": "e.g. sk-..."
       },
@@ -2028,7 +2125,8 @@
         "placeholder": "e.g. http://127.0.0.1:11434/v1"
       },
       "card": {
-        "connection": "Connection"
+        "connection": "Connection",
+        "safety": "Script safety"
       },
       "enabled": {
         "hint": "When off, AI menu entries and the toolbar AI mode are hidden.",
@@ -2059,6 +2157,74 @@
         "hint": "Fill in the base URL, API key and model below, then click + to save them as a new profile (the previous profile stays unchanged).",
         "add": "Add profile",
         "remove": "Remove current profile"
+      },
+      "context-budget": {
+        "hint": "Soft token budget for the conversation history sent with each request (2000-200000).",
+        "label": "Context budget",
+        "placeholder": "24000"
+      },
+      "safety": {
+        "blocked": {
+          "hint": "Comma-separated command names refused before execution; a trailing * matches a prefix (e.g. mkfs*).",
+          "label": "Blocked commands",
+          "placeholder": "sudo, su, mkfs*"
+        },
+        "confirm": {
+          "hint": "Ask for confirmation before running scripts that have risk points.",
+          "label": "Confirm risky scripts"
+        },
+        "sandbox": {
+          "hint": "Run scripts inside bubblewrap (bwrap) when it is available.",
+          "label": "Sandbox scripts"
+        }
+      },
+      "test": {
+        "empty": "Connected, but the backend returned no models.",
+        "failed": "Connection failed: {detail}",
+        "label": "Test connection",
+        "ok": "Connected: {count} models ({models})",
+        "row": "Connection test",
+        "row-hint": "Fetch /models with the current profile and show the result.",
+        "running": "Testing connection…"
+      },
+      "tool-mode": {
+        "hint": "Prompt mode asks the model for JSON actions; native mode uses OpenAI tools/function calling.",
+        "label": "Tool protocol",
+        "native": "Native tools",
+        "prompt": "Prompt JSON"
+      },
+      "temperature": {
+        "label": "Temperature",
+        "hint": "0 uses the backend default; range 0-2, higher is more random.",
+        "placeholder": "e.g. 0.7"
+      },
+      "max-tokens": {
+        "label": "Max output tokens",
+        "hint": "0 uses the backend default; range 1-200000.",
+        "placeholder": "e.g. 2048"
+      },
+      "system-prompt": {
+        "label": "Custom system prompt",
+        "hint": "Empty uses the built-in prompt; otherwise prepended to it.",
+        "placeholder": "Optional, e.g. Always cite source files"
+      },
+      "headers": {
+        "label": "Custom request headers",
+        "hint": "One \"Name: Value\" per line. Reserved headers such as Authorization and Content-Type cannot be overridden.",
+        "placeholder": "e.g. X-Request-Source: Luciole"
+      },
+      "knowledge-dirs": {
+        "label": "Local knowledge directories",
+        "hint": "One absolute path per line; UTF-8 text is indexed and relevant excerpts are injected.",
+        "placeholder": "e.g. /home/user/notes"
+      },
+      "web-search": {
+        "label": "Web search source",
+        "hint": "Auto tries Bing then DuckDuckGo Lite; no API key required.",
+        "auto": "Auto (Bing → DuckDuckGo)",
+        "bing": "Bing",
+        "duckduckgo": "DuckDuckGo Lite",
+        "off": "Off"
       }
     },
     "browse-archives": {

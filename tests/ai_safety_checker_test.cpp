@@ -7,6 +7,7 @@
 #include <vector>
 
 namespace {
+  using luciole::ai::AiSafetyConfig;
   using luciole::ai::AiScriptResult;
   using luciole::ai::assessAiScript;
   using luciole::ai::ScriptAssessment;
@@ -222,6 +223,40 @@ namespace {
     TEST_CHECK(contains(high.riskPoints, "high risk"));
   }
 
+  void testCustomSafetyConfig() {
+    // The default list blocks mkfs* / mkswap* wildcards and matches case-insensitively.
+    TEST_CHECK(assessAiScript(bashScript("mkswap /dev/sda2\n"), kWork).level == ScriptRiskLevel::Blocked);
+    const auto upper = assessAiScript(bashScript("SUDO true\n"), kWork);
+    TEST_CHECK(upper.level == ScriptRiskLevel::Blocked);
+    TEST_CHECK(contains(upper.blockers, "SUDO"));
+
+    AiSafetyConfig custom;
+    custom.blockedCommands = {"MyTool", "evil*"};
+    const auto exact = assessAiScript(bashScript("MyTool --flag\n"), kWork, custom);
+    TEST_CHECK(exact.level == ScriptRiskLevel::Blocked);
+    TEST_CHECK(contains(exact.blockers, "MyTool"));
+    TEST_CHECK(!exact.allowed());
+    const auto prefixed = assessAiScript(bashScript("eviltool run\n"), kWork, custom);
+    TEST_CHECK(prefixed.level == ScriptRiskLevel::Blocked);
+    TEST_CHECK(contains(prefixed.blockers, "eviltool"));
+    // A custom list replaces the defaults entirely.
+    const auto unblocked = assessAiScript(bashScript("sudo true\n"), kWork, custom);
+    TEST_CHECK(unblocked.level == ScriptRiskLevel::Risky);
+    TEST_CHECK(contains(unblocked.riskPoints, "read-only whitelist"));
+
+    AiSafetyConfig empty;
+    empty.blockedCommands.clear();
+    const auto nothingBlocked = assessAiScript(bashScript("sudo true\n"), kWork, empty);
+    TEST_CHECK(nothingBlocked.level == ScriptRiskLevel::Risky);
+    TEST_CHECK(nothingBlocked.allowed());
+
+    // A lone "*" entry is ignored rather than matching every command.
+    AiSafetyConfig star;
+    star.blockedCommands = {"*"};
+    const auto safe = assessAiScript(bashScript("ls\n"), kWork, star);
+    TEST_CHECK(safe.level == ScriptRiskLevel::Safe);
+  }
+
   void testShellHardeningEdges() {
     // Quoted literal text is not executed: double quotes without expansion are inert too.
     for (const std::string& script : {
@@ -315,6 +350,7 @@ int main() {
     testUnknownAndNetworkCommands();
     testPython();
     testModelRiskHint();
+    testCustomSafetyConfig();
     testShellHardeningEdges();
     std::println("ai safety checker checks passed");
     return 0;

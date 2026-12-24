@@ -36,7 +36,8 @@ namespace luciole {
     // Prepares a file holding `bytes`, such as a pasted clipboard image.
     bool prepareImage(const Location& parent, std::string bytes);
     // Prepares a regular empty-kind file holding `bytes`, used for controlled text writes.
-    bool prepareText(const Location& parent, std::string bytes);
+    // With `replace`, create() atomically replaces an existing regular file and records reversible content.
+    bool prepareText(const Location& parent, std::string bytes, bool replace = false);
     bool prepareLink(const DirectoryEntry& source);
     bool createLink(const Location& parent, std::string name, CreateKind kind);
     bool create(std::string name);
@@ -52,7 +53,7 @@ namespace luciole {
   private:
     bool prepareTarget(
         const Location& parent, CreateKind kind, std::optional<DocumentTemplate> source,
-        std::optional<std::string> image = std::nullopt
+        std::optional<std::string> image = std::nullopt, bool replace = false
     );
     struct State;
     std::shared_ptr<State> m_state;

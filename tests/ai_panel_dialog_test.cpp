@@ -1,4 +1,7 @@
 #include "core/input/key_modifiers.h"
+#include "core/input/keybind_action.h"
+#include "core/input/keybind_matcher.h"
+#include "i18n/i18n.h"
 #include "render/scene/input_dispatcher.h"
 #include "test_check.h"
 #include "ui/controls/button.h"
@@ -8,8 +11,11 @@
 #include "ui/controls/select.h"
 #include "ui/dialogs/ai_panel_dialog.h"
 
+#include <filesystem>
+#include <fstream>
 #include <print>
 #include <string>
+#include <unistd.h>
 #include <vector>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
@@ -274,6 +280,88 @@ namespace {
     return count;
   }
 
+  Button* findButtonByText(Node& node, std::string_view text) {
+    if (auto* button = dynamic_cast<Button*>(&node);
+        button != nullptr && button->label() != nullptr && button->label()->text() == text) {
+      return button;
+    }
+    for (const auto& child : node.children()) {
+      if (auto* found = findButtonByText(*child, text)) {
+        return found;
+      }
+    }
+    return nullptr;
+  }
+
+  bool hasLabelText(Node& node, std::string_view text) {
+    if (const auto* label = dynamic_cast<Label*>(&node); label != nullptr && label->text() == text) {
+      return true;
+    }
+    for (const auto& child : node.children()) {
+      if (hasLabelText(*child, text)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  void testSessionAndTranslateButtons() {
+    int newCount = 0;
+    int exportCount = 0;
+    int retryCount = 0;
+    int translateCount = 0;
+    int deleteCount = 0;
+    AiPanelDialog dialog(
+        [](const std::string&, const std::vector<luciole::ai::AiAttachment>&) {}, [] {}, [] {}, [] {}, [] {},
+        [](const std::string&) {}, [] { return false; }, [](const std::string&) {}, [](const std::string&) {},
+        [&] { ++newCount; }, [&] { ++exportCount; }, [&] { ++retryCount; }, [&] { ++translateCount; },
+        [&] { ++deleteCount; }
+    );
+    TEST_CHECK(dialog.translateButton() != nullptr);
+    TEST_CHECK(dialog.translateButton()->enabled());
+    dialog.setConfigurationEnabled(false);
+    TEST_CHECK(!dialog.translateButton()->enabled());
+    dialog.setConfigurationEnabled(true);
+    TEST_CHECK(dialog.translateButton()->enabled());
+
+    InputDispatcher dispatcher;
+    dispatcher.setSceneRoot(&dialog);
+    const auto press = [&](Button* button) {
+      TEST_CHECK(button != nullptr);
+      TEST_CHECK(button->inputArea() != nullptr);
+      TEST_CHECK(button->enabled());
+      dispatcher.setFocus(button->inputArea());
+      dispatcher.keyEvent(XKB_KEY_space, ' ', 0, true, false);
+    };
+    press(dialog.translateButton());
+    TEST_CHECK(translateCount == 1);
+    press(findButtonByText(dialog, i18n::tr("ai.session.new")));
+    TEST_CHECK(newCount == 1);
+    press(findButtonByText(dialog, i18n::tr("ai.session.export")));
+    TEST_CHECK(exportCount == 1);
+    press(findButtonByText(dialog, i18n::tr("ai.session.delete")));
+    TEST_CHECK(deleteCount == 1);
+    press(findButtonByText(dialog, i18n::tr("ai.chat.retry")));
+    TEST_CHECK(retryCount == 1);
+
+    // clearMessages removes every bubble, including the welcome/tool rows.
+    const std::size_t baseline = countGlyphs(dialog);
+    dialog.addUserMessage("hello", {});
+    TEST_CHECK(countGlyphs(dialog) == baseline + 1);
+    dialog.addToolMessage("tool output");
+    TEST_CHECK(countGlyphs(dialog) == baseline + 1);
+    dialog.clearMessages();
+    TEST_CHECK(countGlyphs(dialog) == baseline);
+
+    // Submitting the attach-path row with an empty path reports it instead of doing nothing.
+    dialog.setAttachInputVisible(true);
+    TEST_CHECK(dialog.attachInputVisible());
+    TEST_CHECK(!hasLabelText(dialog, i18n::tr("ai.chat.file-path-empty")));
+    dialog.submitFilePath();
+    TEST_CHECK(hasLabelText(dialog, i18n::tr("ai.chat.file-path-empty")));
+    TEST_CHECK(dialog.attachInputVisible());
+  }
+
   void testHistoryNavigation() {
     std::vector<std::string> sent;
     AiPanelDialog dialog(
@@ -374,17 +462,103 @@ namespace {
     // Centered tool/status lines stay avatar-free.
     dialog.addToolMessage("tool output");
     TEST_CHECK(countGlyphs(dialog) == initialGlyphs + 3);
+
+    // A batch plan bubble is centered and avatar-free as well.
+    dialog.addPlanMessage({"Read a.txt", "Write b.txt"});
+    TEST_CHECK(countGlyphs(dialog) == initialGlyphs + 3);
+    dialog.addPlanMessage({});
+    TEST_CHECK(countGlyphs(dialog) == initialGlyphs + 3);
+  }
+  void testInlineFilePicker() {
+    const auto dir = std::filesystem::temp_directory_path() / ("luciole-ai-picker-test-" + std::to_string(::getpid()));
+    std::filesystem::remove_all(dir);
+    std::filesystem::create_directories(dir);
+    {
+      std::ofstream out((dir / "sample.txt").string(), std::ios::binary);
+    }
+
+    std::string picked;
+    AiPanelDialog dialog(
+        [](const std::string&, const std::vector<luciole::ai::AiAttachment>&) {}, [] {}, [] {}, [] {}, [] {}, {}, {},
+        [&picked](const std::string& path) { picked = path; }
+    );
+    dialog.setContext(dir.string(), {});
+    dialog.toggleFilePicker();
+    TEST_CHECK(dialog.filePickerVisible());
+    TEST_CHECK(dialog.attachInputVisible());
+    InputDispatcher dispatcher;
+    dispatcher.setSceneRoot(&dialog);
+    Button* sample = findButtonByText(dialog, "sample.txt");
+    TEST_CHECK(sample != nullptr);
+    if (sample != nullptr) {
+      dispatcher.setFocus(sample->inputArea());
+      dispatcher.keyEvent(XKB_KEY_space, ' ', 0, true, false);
+    }
+    TEST_CHECK(picked == (dir / "sample.txt").string());
+    TEST_CHECK(!dialog.filePickerVisible());
+    std::filesystem::remove_all(dir);
+  }
+  void testTurnActionsAndPlanCollapse() {
+    int continued = 0;
+    int regenerated = 0;
+    int edited = 0;
+    AiPanelDialog dialog(
+        [](const std::string&, const std::vector<luciole::ai::AiAttachment>&) {}, [] {}, [] {}, [] {}, [] {}
+    );
+    dialog.setContinueHandler([&continued] { ++continued; });
+    dialog.setTurnActions([&regenerated] { ++regenerated; }, [&edited] { ++edited; });
+    dialog.setContinueVisible(true);
+    dialog.setTurnActionsVisible(true);
+    TEST_CHECK(dialog.continueVisible());
+
+    InputDispatcher dispatcher;
+    dispatcher.setSceneRoot(&dialog);
+    const auto press = [&](Button* button) {
+      TEST_CHECK(button != nullptr);
+      if (button == nullptr) {
+        return;
+      }
+      dispatcher.setFocus(button->inputArea());
+      dispatcher.keyEvent(XKB_KEY_space, ' ', 0, true, false);
+    };
+    press(findButtonByText(dialog, i18n::tr("ai.chat.continue")));
+    press(findButtonByText(dialog, i18n::tr("ai.chat.regenerate")));
+    press(findButtonByText(dialog, i18n::tr("ai.chat.edit-message")));
+    TEST_CHECK(continued == 1);
+    TEST_CHECK(regenerated == 1);
+    TEST_CHECK(edited == 1);
+
+    dialog.addPlanMessage({"Read a.txt", "Write b.txt"});
+    press(findButtonByText(dialog, i18n::tr("ai.chat.plan.collapse")));
+    TEST_CHECK(findButtonByText(dialog, i18n::tr("ai.chat.plan.expand")) != nullptr);
+
+    const luciole::ai::AiAttachment attachment{
+        .kind = luciole::ai::AiAttachmentKind::Text,
+        .name = "notes.txt",
+        .mimeType = "text/plain",
+        .data = "hello preview body"
+    };
+    TEST_CHECK(dialog.addPendingAttachment(attachment));
+    TEST_CHECK(
+        hasLabelText(dialog, i18n::tr("ai.chat.upload-preview", "files", "notes.txt (18 B): hello preview body"))
+    );
   }
 } // namespace
 
 int main() {
   try {
+    KeybindMatcher::setMatcher(KeybindAction::Validate, [](std::uint32_t sym, std::uint32_t) {
+      return sym == XKB_KEY_space || sym == XKB_KEY_Return;
+    });
     testStopSendExclusiveAndSubmitWhileBusy();
     testHeaderProfileSelectAndIconButtons();
     testPendingAttachmentsAndPaste();
     testInputAndProfileEdges();
     testHistoryNavigation();
     testMessageAvatars();
+    testSessionAndTranslateButtons();
+    testInlineFilePicker();
+    testTurnActionsAndPlanCollapse();
     std::println("ai panel dialog tests passed");
     return 0;
   } catch (const std::exception& error) {

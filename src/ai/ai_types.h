@@ -15,8 +15,29 @@ namespace luciole::ai {
     std::string baseUrl = "http://127.0.0.1:11434/v1";
     std::string apiKey;
     std::string model;
+    // 0 = leave the backend default; otherwise sent as `temperature` / `max_tokens` in the request.
+    double temperature = 0.0;
+    int maxTokens = 0;
+    // Empty = use the built-in system prompt; otherwise prepended to it.
+    std::string systemPrompt = {}; // NOLINT(readability-redundant-member-init): avoid -Wmissing-field-initializers
+    // Extra HTTP headers, one "Name: Value" per line. Reserved headers cannot be overridden.
+    std::string headers = {}; // NOLINT(readability-redundant-member-init): avoid -Wmissing-field-initializers
 
     bool operator==(const AiProfile&) const = default;
+  };
+
+  // [ai.safety] script execution policy. `blockedCommands` entries are command names; a trailing '*'
+  // matches a prefix (for example "mkfs*").
+  struct AiSafetyConfig {
+    bool requireConfirmation = true;
+    bool sandbox = true;
+    std::vector<std::string> blockedCommands = {
+        "sudo",  "su",     "doas",       "pkexec",   "fdisk",    "parted",   "wipefs", "sfdisk",  "cfdisk",
+        "gdisk", "sgdisk", "blkdiscard", "shutdown", "reboot",   "poweroff", "halt",   "init",    "telinit",
+        "mount", "umount", "chroot",     "insmod",   "modprobe", "sysctl",   "mkfs*",  "mkswap*",
+    };
+
+    bool operator==(const AiSafetyConfig&) const = default;
   };
 
   // User-facing AI configuration parsed from the [ai] table of config.toml.
@@ -32,6 +53,21 @@ namespace luciole::ai {
     std::vector<AiProfile> profiles;
     // Name of the selected profile in `profiles`; empty in legacy single-profile mode.
     std::string activeProfile;
+
+    // "prompt" (JSON actions inside reply text) or "native" (OpenAI tools/function calling).
+    std::string toolMode = "prompt";
+    // Soft token budget used to trim the conversation before each request.
+    int contextBudgetTokens = 24000;
+    // Mirrors the active profile's optional tuning fields.
+    double temperature = 0.0;
+    int maxTokens = 0;
+    std::string systemPrompt = {}; // NOLINT(readability-redundant-member-init): avoid -Wmissing-field-initializers
+    std::string headers = {};      // NOLINT(readability-redundant-member-init): avoid -Wmissing-field-initializers
+    // Local knowledge directories for context injection (one absolute path per line).
+    std::vector<std::string> knowledgeDirs = {}; // NOLINT(readability-redundant-member-init): see systemPrompt
+    // Web search source: "auto" (Bing then DuckDuckGo Lite), "bing", "duckduckgo" or "off".
+    std::string webSearchProvider = "auto";
+    AiSafetyConfig safety{};
 
     bool operator==(const AiConfig&) const = default;
 
@@ -76,11 +112,24 @@ namespace luciole::ai {
   // Upper bound on attachments waiting in the panel input for one message.
   inline constexpr std::size_t kMaxPendingAttachments = 8;
 
+  // One native tool call requested by the model (OpenAI tools/function calling).
+  struct AiToolCall {
+    std::string id;
+    std::string name;
+    std::string arguments;
+  };
+
   // One message of the multi-turn conversation sent to the model.
   struct AiMessage {
-    std::string role; // "user" or "assistant"
+    std::string role; // "user", "assistant" or "tool"
     std::string content;
-    std::vector<AiAttachment> attachments;
+    // User-visible text when it differs from `content` (e.g. a translate button request shows only the input text).
+    std::string displayContent{};            // NOLINT(readability-redundant-member-init)
+    std::vector<AiAttachment> attachments{}; // NOLINT(readability-redundant-member-init): designated initializers
+    // Assistant messages in native tool mode: the tool calls requested by the model.
+    std::vector<AiToolCall> toolCalls{}; // NOLINT(readability-redundant-member-init)
+    // Tool messages in native tool mode: the id of the call this result answers.
+    std::string toolCallId{}; // NOLINT(readability-redundant-member-init)
   };
 
   // Everything the model needs to know about the user's current context.

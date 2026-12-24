@@ -1,6 +1,7 @@
 #include "ai/ai_config.h"
 #include "test_check.h"
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
@@ -249,6 +250,18 @@ model = "mc"
     TEST_CHECK(middle->profileList().size() == 2);
     TEST_CHECK(middle->activeProfileName() == "c");
     TEST_CHECK(middle->model == "mc");
+
+    // Web search provider defaults to auto, accepts known values and normalizes unknown ones.
+    TEST_CHECK(config->webSearchProvider == "auto");
+    const auto bingConfig = parseAiConfig("[ai]\nweb_search_provider = \"bing\"\n");
+    TEST_CHECK(bingConfig.has_value());
+    TEST_CHECK(bingConfig->webSearchProvider == "bing");
+    const auto roundTrip = parseAiConfig(luciole::ai::serializeAiConfig(*bingConfig));
+    TEST_CHECK(roundTrip.has_value());
+    TEST_CHECK(roundTrip->webSearchProvider == "bing");
+    const auto unknownProvider = parseAiConfig("[ai]\nweb_search_provider = \"other\"\n");
+    TEST_CHECK(unknownProvider.has_value());
+    TEST_CHECK(unknownProvider->webSearchProvider == "auto");
   }
 
   void testProfileEdgeCases() {
@@ -560,6 +573,87 @@ model = "old-model"
     TEST_CHECK(luciole::ai::validateAiProfileForSaving(candidate).empty());
   }
 
+  void testToolModeAndSafety() {
+    const auto defaults = parseAiConfig("");
+    TEST_CHECK(defaults.has_value());
+    TEST_CHECK(defaults->toolMode == "prompt");
+    TEST_CHECK(defaults->contextBudgetTokens == 24000);
+    TEST_CHECK(defaults->safety.requireConfirmation);
+    TEST_CHECK(defaults->safety.sandbox);
+    TEST_CHECK(std::ranges::find(defaults->safety.blockedCommands, "sudo") != defaults->safety.blockedCommands.end());
+    TEST_CHECK(std::ranges::find(defaults->safety.blockedCommands, "mkfs*") != defaults->safety.blockedCommands.end());
+
+    const auto config = parseAiConfig(R"(
+[ai]
+enabled = true
+tool_mode = "native"
+context_budget = 50000
+
+[ai.safety]
+require_confirmation = false
+sandbox = false
+blocked_commands = ["sudo", "rm*", "CustomCmd"]
+)");
+    TEST_CHECK(config.has_value());
+    TEST_CHECK(config->toolMode == "native");
+    TEST_CHECK(config->contextBudgetTokens == 50000);
+    TEST_CHECK(!config->safety.requireConfirmation);
+    TEST_CHECK(!config->safety.sandbox);
+    TEST_CHECK((config->safety.blockedCommands == std::vector<std::string>{"sudo", "rm*", "CustomCmd"}));
+
+    const std::string block = luciole::ai::serializeAiConfig(*config);
+    TEST_CHECK(block.contains("[ai.safety]"));
+    TEST_CHECK(block.contains("tool_mode = \"native\""));
+    TEST_CHECK(block.contains("context_budget = 50000"));
+    TEST_CHECK(block.contains("blocked_commands"));
+    const auto reparsed = parseAiConfig(block);
+    TEST_CHECK(reparsed.has_value());
+    TEST_CHECK(*reparsed == *config);
+
+    // Unknown tool modes fall back to "prompt" and the budget is clamped to the supported range.
+    const auto fallbackMode = parseAiConfig("[ai]\ntool_mode = \"weird\"\ncontext_budget = 5\n");
+    TEST_CHECK(fallbackMode.has_value());
+    TEST_CHECK(fallbackMode->toolMode == "prompt");
+    TEST_CHECK(fallbackMode->contextBudgetTokens == 2000);
+    const auto hugeBudget = parseAiConfig("[ai]\ncontext_budget = 999999\n");
+    TEST_CHECK(hugeBudget.has_value());
+    TEST_CHECK(hugeBudget->contextBudgetTokens == 200000);
+    AiConfig clamped;
+    clamped.contextBudgetTokens = 1;
+    const auto clampedBlock = luciole::ai::serializeAiConfig(clamped);
+    TEST_CHECK(clampedBlock.contains("context_budget = 2000"));
+    const auto clampedReparsed = parseAiConfig(clampedBlock);
+    TEST_CHECK(clampedReparsed.has_value());
+    TEST_CHECK(clampedReparsed->contextBudgetTokens == 2000);
+
+    // Wrongly typed safety values keep their defaults instead of failing the whole file.
+    const auto wrongTypes = parseAiConfig(R"(
+[ai]
+tool_mode = 5
+context_budget = "big"
+
+[ai.safety]
+require_confirmation = "yes"
+sandbox = 1
+blocked_commands = "sudo"
+)");
+    TEST_CHECK(wrongTypes.has_value());
+    TEST_CHECK(wrongTypes->toolMode == "prompt");
+    TEST_CHECK(wrongTypes->contextBudgetTokens == 24000);
+    TEST_CHECK(wrongTypes->safety.requireConfirmation);
+    TEST_CHECK(wrongTypes->safety.sandbox);
+    TEST_CHECK(wrongTypes->safety.blockedCommands == defaults->safety.blockedCommands);
+
+    // An empty blocked list is preserved and round-trips.
+    AiConfig noBlocked;
+    noBlocked.safety.blockedCommands.clear();
+    const auto noBlockedBlock = luciole::ai::serializeAiConfig(noBlocked);
+    const auto noBlockedParsed = parseAiConfig(noBlockedBlock);
+    TEST_CHECK(noBlockedParsed.has_value());
+    TEST_CHECK(noBlockedParsed->safety.blockedCommands.empty());
+    TEST_CHECK(*noBlockedParsed == noBlocked);
+  }
+
   void testSerializeAndSave() {
     AiConfig config;
     config.enabled = true;
@@ -626,6 +720,37 @@ model = "old-model"
     const std::string still((std::istreambuf_iterator<char>(broken)), std::istreambuf_iterator<char>());
     TEST_CHECK(still == "[broken\n");
   }
+  void testProfileTuningFields() {
+    AiConfig config;
+    config.enabled = true;
+    config.baseUrl = "https://example.com/v1";
+    config.apiKey = "secret";
+    config.model = "m1";
+    config.temperature = 0.7;
+    config.maxTokens = 2048;
+    config.systemPrompt = "Always cite file paths.";
+    config.headers = "X-Request-Source: Luciole\nX-Trace-Id: 42";
+    config.ensureProfiles();
+    TEST_CHECK(config.profiles.front().temperature == 0.7);
+    TEST_CHECK(config.profiles.front().maxTokens == 2048);
+    TEST_CHECK(config.profiles.front().systemPrompt == "Always cite file paths.");
+    TEST_CHECK(config.profiles.front().headers == "X-Request-Source: Luciole\nX-Trace-Id: 42");
+
+    const auto block = luciole::ai::serializeAiConfig(config);
+    const auto parsed = parseAiConfig(block);
+    TEST_CHECK(parsed.has_value());
+    TEST_CHECK(*parsed == config);
+    TEST_CHECK(parsed->currentProfile().temperature == 0.7);
+    TEST_CHECK(parsed->currentProfile().maxTokens == 2048);
+    TEST_CHECK(parsed->currentProfile().systemPrompt == "Always cite file paths.");
+    TEST_CHECK(parsed->currentProfile().headers == "X-Request-Source: Luciole\nX-Trace-Id: 42");
+
+    Fixture fixture;
+    const auto saved = luciole::ai::saveAiConfig(config, fixture.directory / "config.toml");
+    TEST_CHECK(saved.has_value());
+    const auto perms = std::filesystem::status(fixture.directory / "config.toml").permissions();
+    TEST_CHECK(perms == (std::filesystem::perms::owner_read | std::filesystem::perms::owner_write));
+  }
 } // namespace
 
 int main() {
@@ -640,7 +765,9 @@ int main() {
     testInvalidToml();
     testServiceReloadAndErrors();
     testFillThenAddProfile();
+    testToolModeAndSafety();
     testSerializeAndSave();
+    testProfileTuningFields();
     std::println("ai config checks passed");
     return 0;
   } catch (const std::exception& error) {

@@ -6,6 +6,7 @@
 #include <functional>
 #include <memory>
 #include <string>
+#include <vector>
 
 namespace luciole::ai {
 
@@ -25,14 +26,19 @@ namespace luciole::ai {
     // Risky scripts require userConfirmed, Safe scripts run without confirmation.
     static ExecutionResult executeBlocking(
         const std::string& workingDirectory, const std::string& language, const std::string& script, bool userConfirmed,
-        const std::shared_ptr<AiExecutionHandle>& handle = {}
+        const std::shared_ptr<AiExecutionHandle>& handle = {}, const AiSafetyConfig& safety = {}
     );
 
     // Runs executeBlocking on a worker thread; `callback` runs on the main loop context.
     static std::shared_ptr<AiExecutionHandle> executeAsync(
         const std::string& workingDirectory, const std::string& language, const std::string& script, bool userConfirmed,
-        std::function<void(ExecutionResult)> callback
+        std::function<void(ExecutionResult)> callback, const AiSafetyConfig& safety = {}
     );
   };
+
+  // The argv used to run a script inside bubblewrap when sandboxing is enabled (exposed for tests).
+  std::vector<std::string> buildSandboxedCommand(
+      const std::string& workingDirectory, const std::string& scriptPath, const std::string& language
+  );
 
 } // namespace luciole::ai

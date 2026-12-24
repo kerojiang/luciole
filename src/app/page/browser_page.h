@@ -174,6 +174,8 @@ public:
   const std::vector<luciole::Bookmark>* draggedFolders() const;
   luciole::FileDropTarget externalDrop(float x, float y, const std::vector<luciole::Bookmark>* pins);
   luciole::FileDropTarget externalDestination(const luciole::Location& destination, LayoutRect rect);
+  // Drop target for files dragged onto the open AI panel's popup surface.
+  luciole::FileDropTarget aiPanelDropTarget(float x, float y);
   void iconsReady();
   void reusePlacesFrom(BrowserPage& previous);
   void workspaceError(const std::string& message);

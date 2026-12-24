@@ -1,6 +1,8 @@
 #include "ai/ai_executor.h"
+#include "i18n/i18n.h"
 #include "test_check.h"
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <fstream>
@@ -34,6 +36,15 @@ namespace {
     Fixture& operator=(const Fixture&) = delete;
   };
 
+  using luciole::ai::AiSafetyConfig;
+  using luciole::ai::buildSandboxedCommand;
+
+  AiSafetyConfig unsandboxedSafety() {
+    AiSafetyConfig safety;
+    safety.sandbox = false;
+    return safety;
+  }
+
   std::set<std::string> tempScripts() {
     std::set<std::string> names;
     std::error_code ec;
@@ -49,7 +60,8 @@ namespace {
   void testSafeScriptRunsWithoutConfirmation() {
     Fixture fixture;
     const auto result = AiExecutor::executeBlocking(
-        fixture.directory, "bash", "#!/usr/bin/env bash\nset -euo pipefail\necho hello\n", false
+        fixture.directory, "bash", "#!/usr/bin/env bash\nset -euo pipefail\necho hello\n", false, {},
+        unsandboxedSafety()
     );
     TEST_CHECK(result.exitCode == 0);
     TEST_CHECK(result.stdoutText == "hello\n");
@@ -99,8 +111,9 @@ namespace {
   void testLongRunningScriptIsNotTimedOut() {
     Fixture fixture;
     const auto started = std::chrono::steady_clock::now();
-    const auto result =
-        AiExecutor::executeBlocking(fixture.directory, "python", "import time\ntime.sleep(1.2)\nprint('done')\n", true);
+    const auto result = AiExecutor::executeBlocking(
+        fixture.directory, "python", "import time\ntime.sleep(1.2)\nprint('done')\n", true, {}, unsandboxedSafety()
+    );
     const auto elapsed =
         std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - started).count();
     TEST_CHECK(result.exitCode == 0);
@@ -147,6 +160,71 @@ namespace {
     TEST_CHECK(done);
     TEST_CHECK(output.exitCode == 0);
     TEST_CHECK(output.stdoutText == "async\n");
+  }
+
+  void testSandboxCommand() {
+    const auto bash = buildSandboxedCommand("/work dir", "/tmp/luciole-ai-abc.sh", "bash");
+    TEST_CHECK(!bash.empty());
+    TEST_CHECK(bash[0] == "bwrap");
+    const auto hasPair = [&](std::string_view first, std::string_view second) {
+      for (std::size_t index = 0; index + 1 < bash.size(); ++index) {
+        if (bash[index] == first && bash[index + 1] == second) {
+          return true;
+        }
+      }
+      return false;
+    };
+    TEST_CHECK(std::ranges::find(bash, "--die-with-parent") != bash.end());
+    TEST_CHECK(hasPair("--ro-bind", "/"));
+    TEST_CHECK(hasPair("--dev", "/dev"));
+    TEST_CHECK(hasPair("--proc", "/proc"));
+    TEST_CHECK(hasPair("--tmpfs", "/tmp"));
+    TEST_CHECK(hasPair("--ro-bind", "/tmp/luciole-ai-abc.sh"));
+    TEST_CHECK(hasPair("--bind", "/work dir"));
+    TEST_CHECK(hasPair("--chdir", "/work dir"));
+    TEST_CHECK(bash.size() >= 3);
+    TEST_CHECK(bash[bash.size() - 3] == "--");
+    TEST_CHECK(bash[bash.size() - 2] == "/bin/bash");
+    TEST_CHECK(bash.back() == "/tmp/luciole-ai-abc.sh");
+
+    const auto python = buildSandboxedCommand("/work", "/tmp/luciole-ai-abc.py", "python");
+    TEST_CHECK(python[python.size() - 3] == "--");
+    TEST_CHECK(python[python.size() - 2] == "python3");
+    TEST_CHECK(python.back() == "/tmp/luciole-ai-abc.py");
+  }
+
+  void testSafetyPolicy() {
+    Fixture fixture;
+    AiSafetyConfig relaxed;
+    relaxed.sandbox = false;
+    relaxed.requireConfirmation = false;
+    const auto allowed =
+        AiExecutor::executeBlocking(fixture.directory, "bash", "touch relaxed.txt\n", false, {}, relaxed);
+    TEST_CHECK(allowed.exitCode == 0);
+    TEST_CHECK(fs::exists(fixture.directory / "relaxed.txt"));
+
+    AiSafetyConfig custom;
+    custom.sandbox = false;
+    custom.blockedCommands = {"echo*"};
+    const auto blocked = AiExecutor::executeBlocking(fixture.directory, "bash", "echo hi\n", true, {}, custom);
+    TEST_CHECK(blocked.exitCode == -1);
+    TEST_CHECK(blocked.stderrText.contains("echo"));
+  }
+
+  void testSandboxBehavior() {
+    Fixture fixture;
+    AiSafetyConfig sandboxed;
+    const auto result = AiExecutor::executeBlocking(
+        fixture.directory, "bash", "echo data > inside.txt\necho done\n", true, {}, sandboxed
+    );
+    TEST_CHECK(result.exitCode == 0);
+    TEST_CHECK(result.stdoutText == "done\n");
+    std::ifstream input(fixture.directory / "inside.txt", std::ios::binary);
+    const std::string written{std::istreambuf_iterator<char>(input), {}};
+    TEST_CHECK(written == "data\n");
+    if (!result.stderrText.empty()) {
+      TEST_CHECK(result.stderrText.contains(i18n::tr("ai.sandbox.unavailable")));
+    }
   }
 
   void testInputValidationEdges() {
@@ -243,6 +321,9 @@ int main() {
     testCancelledHandle();
     testInvalidUtf8OutputIsSanitized();
     testAsyncCallback();
+    testSandboxCommand();
+    testSafetyPolicy();
+    testSandboxBehavior();
     testInputValidationEdges();
     testCancelMidRun();
     testOutputTruncationEdges();

@@ -8,6 +8,7 @@
 
 #include <functional>
 #include <map>
+#include <memory>
 #include <optional>
 
 class Button;
@@ -32,6 +33,7 @@ public:
       std::function<void()> clearThumbnails, bool compositorSupportsSSD
   );
 #endif
+  ~SettingsDialog() override;
   void sync(
       const luciole::BrowserSettings& settings, const luciole::BrowserSettings& inherited, bool busy,
       const std::string& error, bool clearingThumbnails = false
@@ -63,6 +65,8 @@ private:
   void addKeybinds();
   void addAiPage();
 #if LUCIOLE_WITH_AI
+  void addAiConnectionTest();
+  void addAiTuningInputs();
   void addAiRow(const std::string& title, const std::string& subtitle, std::unique_ptr<Node> control);
   void addAiInput(
       const std::string& title, const std::string& subtitle, const std::string& placeholder, bool password,
@@ -112,6 +116,7 @@ private:
 #if LUCIOLE_WITH_AI
   std::function<bool(const luciole::ai::AiConfig&, std::string&)> m_saveAi;
   luciole::ai::AiConfig m_ai;
+  std::shared_ptr<int> m_lifetime = std::make_shared<int>(0);
   Select* m_aiProfileSelect = nullptr;
   Button* m_aiProfileDelete = nullptr;
   std::vector<std::function<void()>> m_aiRows;

@@ -678,6 +678,16 @@ luciole::FileDropTarget BrowserPage::externalDestination(const luciole::Location
   return m_dragDrop.externalDestination(destination, rect);
 }
 
+luciole::FileDropTarget BrowserPage::aiPanelDropTarget(float x, float y) {
+#if LUCIOLE_WITH_AI
+  return m_visible ? m_aiController.dropTargetAt(x, y) : luciole::FileDropTarget{};
+#else
+  (void)x;
+  (void)y;
+  return {};
+#endif
+}
+
 void BrowserPage::iconsReady() {
   m_surface->requestLayout();
   if (m_popupSurface && !m_menuController.menu()) {
@@ -3162,7 +3172,9 @@ void BrowserPage::prepareFrame(bool, bool layout) {
   m_transferController.syncConflict();
   m_trashController.onFrame();
   m_createController.onFrame();
+#if LUCIOLE_WITH_AI
   m_aiController.onFrame();
+#endif
   m_propertiesController.onFrame();
   m_batchRename.onFrame();
   m_renameController.onFrame();

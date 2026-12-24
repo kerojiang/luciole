@@ -236,27 +236,6 @@ config_dep = declare_dependency(link_with: config_lib, include_directories: src_
   dependencies: [model_dep, fs_dep, xkbcommon, noctalia_ui_dep],
 )
 
-if ai_enabled
-  ai_lib = static_library('luciole-ai',
-    files(
-      'src/ai/ai_attachments.cpp',
-      'src/ai/ai_chat.cpp',
-      'src/ai/ai_client.cpp',
-      'src/ai/ai_config.cpp',
-      'src/ai/ai_executor.cpp',
-      'src/ai/ai_prompt.cpp',
-      'src/ai/ai_safety_checker.cpp',
-    ),
-    include_directories: src_inc,
-    dependencies: [config_dep, gio, curl, json, dependency('threads'), noctalia_ui_dep],
-  )
-  ai_dep = declare_dependency(link_with: ai_lib, include_directories: src_inc,
-    dependencies: [config_dep, gio, curl, json, dependency('threads'), noctalia_ui_dep],
-  )
-else
-  ai_dep = declare_dependency()
-endif
-
 browser_lib = static_library('luciole-browser',
   files(
     'src/browser/action_registry.cpp',
@@ -402,6 +381,30 @@ thumbnails_dep = declare_dependency(link_with: thumbnails_lib, include_directori
     libavformat, libavcodec, libavutil, libswresample, libswscale, pulse_simple,
   ],
 )
+
+if ai_enabled
+  ai_lib = static_library('luciole-ai',
+    files(
+      'src/ai/ai_attachments.cpp',
+      'src/ai/ai_chat.cpp',
+      'src/ai/ai_client.cpp',
+      'src/ai/ai_config.cpp',
+      'src/ai/ai_context.cpp',
+      'src/ai/ai_executor.cpp',
+      'src/ai/ai_knowledge.cpp',
+      'src/ai/ai_prompt.cpp',
+      'src/ai/ai_safety_checker.cpp',
+      'src/ai/ai_session.cpp',
+    ),
+    include_directories: src_inc,
+    dependencies: [config_dep, thumbnails_dep, gio, curl, json, dependency('threads'), noctalia_ui_dep],
+  )
+  ai_dep = declare_dependency(link_with: ai_lib, include_directories: src_inc,
+    dependencies: [config_dep, thumbnails_dep, gio, curl, json, dependency('threads'), noctalia_ui_dep],
+  )
+else
+  ai_dep = declare_dependency()
+endif
 
 wayland_client = dependency('wayland-client')
 clipboard_lib = static_library('luciole-clipboard',

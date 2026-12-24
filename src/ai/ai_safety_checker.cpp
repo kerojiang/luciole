@@ -786,16 +786,23 @@ namespace luciole::ai {
       return false;
     }
 
-    bool isBlockedCommand(const std::string& baseLower) {
-      static const std::unordered_set<std::string> blocked{
-          "sudo",   "su",      "doas",   "pkexec",     "fdisk",    "parted", "wipefs",   "sfdisk",
-          "cfdisk", "gdisk",   "sgdisk", "blkdiscard", "shutdown", "reboot", "poweroff", "halt",
-          "init",   "telinit", "mount",  "umount",     "chroot",   "insmod", "modprobe", "sysctl",
-      };
-      if (blocked.contains(baseLower)) {
-        return true;
+    bool isBlockedCommand(const std::string& baseLower, const AiSafetyConfig& safety) {
+      for (const auto& raw : safety.blockedCommands) {
+        std::string entry = lower(raw);
+        entry = trim(entry);
+        if (entry.empty()) {
+          continue;
+        }
+        if (entry.back() == '*') {
+          entry.pop_back();
+          if (!entry.empty() && baseLower.starts_with(entry)) {
+            return true;
+          }
+        } else if (baseLower == entry) {
+          return true;
+        }
       }
-      return baseLower.starts_with("mkfs") || baseLower.starts_with("mkswap");
+      return false;
     }
 
     bool isNetworkCommand(const std::string& baseLower) {
@@ -1025,7 +1032,8 @@ namespace luciole::ai {
     }
   } // namespace
 
-  ScriptAssessment assessAiScript(const AiScriptResult& script, const std::string& workingDirectory) {
+  ScriptAssessment
+  assessAiScript(const AiScriptResult& script, const std::string& workingDirectory, const AiSafetyConfig& safety) {
     ScriptAssessment result;
     if (script.language != "bash" && script.language != "python") {
       addUnique(result.blockers, i18n::tr("ai.safety.error.unsupported-language", "language", script.language));
@@ -1066,7 +1074,7 @@ namespace luciole::ai {
 
     for (const auto& command : commands) {
       const std::string base = lower(std::filesystem::path(command).filename().string());
-      if (isBlockedCommand(base)) {
+      if (isBlockedCommand(base, safety)) {
         addUnique(
             result.blockers,
             i18n::tr("ai.safety.error.forbidden", "command", std::filesystem::path(command).filename().string())
@@ -1085,7 +1093,7 @@ namespace luciole::ai {
         bool warnMove = false, warnCopy = false, warnDelete = false, warnCreate = false, warnPermission = false;
         for (const auto& command : commands) {
           const std::string base = lower(std::filesystem::path(command).filename().string());
-          if (isBlockedCommand(base)) {
+          if (isBlockedCommand(base, safety)) {
             continue;
           }
           if (base == "mv") {

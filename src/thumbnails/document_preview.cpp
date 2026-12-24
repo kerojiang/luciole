@@ -1178,6 +1178,61 @@ namespace {
     }
     return luciole::decodeRasterImage(*bytes, side, luciole::kMaxImagePixels, cancel, "image/png");
   }
+
+  bool extractPdfText(const std::string& path, TextSink& sink, GCancellable* cancel) {
+    struct stat st{};
+    if (::stat(path.c_str(), &st) < 0
+        || !S_ISREG(st.st_mode)
+        || static_cast<std::size_t>(st.st_size) > kMaxDocumentFileBytes) {
+      return false;
+    }
+    const GString program(g_find_program_in_path("pdftotext"));
+    // A path starting with '-' would be parsed as an option by pdftotext.
+    if (!program || path.empty() || path.front() == '-') {
+      return false;
+    }
+    const gchar* argv[] = {program.get(), "-layout", "-enc", "UTF-8", path.c_str(), "-", nullptr};
+    GError* spawnError = nullptr;
+    const GioPtr<GSubprocess> process(g_subprocess_newv(
+        argv, static_cast<GSubprocessFlags>(G_SUBPROCESS_FLAGS_STDOUT_PIPE | G_SUBPROCESS_FLAGS_STDERR_SILENCE),
+        &spawnError
+    ));
+    {
+      const GErrorPtr owned(spawnError);
+      if (!process) {
+        return false;
+      }
+    }
+    GBytes* output = nullptr;
+    GError* waitError = nullptr;
+    const bool completed = g_subprocess_communicate(process.get(), nullptr, cancel, &output, nullptr, &waitError);
+    {
+      const GErrorPtr owned(waitError);
+    }
+    if (!completed) {
+      g_subprocess_force_exit(process.get());
+      g_subprocess_wait(process.get(), nullptr, nullptr);
+      if (output != nullptr) {
+        g_bytes_unref(output);
+      }
+      return false;
+    }
+    const bool exited = g_subprocess_get_if_exited(process.get());
+    const int status = exited ? g_subprocess_get_exit_status(process.get()) : -1;
+    if (!exited || status != 0) {
+      if (output != nullptr) {
+        g_bytes_unref(output);
+      }
+      return false;
+    }
+    if (output != nullptr) {
+      gsize size = 0;
+      const auto* data = static_cast<const char*>(g_bytes_get_data(output, &size));
+      sink.append(std::string_view(data, std::min<std::size_t>(size, kMaxDocumentFileBytes)));
+      g_bytes_unref(output);
+    }
+    return true;
+  }
 } // namespace
 
 luciole::PreviewKind luciole::previewKind(const DirectoryEntry& entry) {
@@ -1234,6 +1289,51 @@ luciole::PreviewKind luciole::previewKind(const DirectoryEntry& entry) {
 bool luciole::previewShowsText(const DirectoryEntry& entry) {
   const auto kind = previewKind(entry);
   return kind == PreviewKind::PlainText || kind == PreviewKind::DocumentText;
+}
+
+luciole::DocumentPreview luciole::extractDocumentText(const std::string& path, GCancellable* cancel) {
+  DocumentPreview result;
+  if (g_cancellable_is_cancelled(cancel)) {
+    return result;
+  }
+  const auto ext = lowerExtension(path);
+  const bool pdf = ext == "pdf";
+  if (ext != "doc" && ext != "docx" && ext != "odt" && ext != "epub" && !pdf) {
+    result.error = true;
+    result.message = i18n::tr("preview.status.document-failed");
+    return result;
+  }
+  TextSink sink;
+  bool parsed = false;
+  if (ext == "docx") {
+    parsed = extractDocxText(path, sink, cancel);
+  } else if (ext == "odt") {
+    parsed = extractOdtText(path, sink, cancel);
+  } else if (ext == "epub") {
+    parsed = extractEpubText(path, sink, cancel);
+  } else if (pdf) {
+    parsed = extractPdfText(path, sink, cancel);
+  } else {
+    parsed = extractDocText(path, sink, cancel);
+  }
+  if (g_cancellable_is_cancelled(cancel)) {
+    return result;
+  }
+  if (!parsed) {
+    result.error = true;
+    result.message = i18n::tr("preview.status.document-failed");
+    return result;
+  }
+  if (sink.text.empty()) {
+    result.message = i18n::tr("preview.status.no-text");
+    return result;
+  }
+  result.shown = true;
+  result.text = std::move(sink.text);
+  if (sink.truncated) {
+    result.message = i18n::tr("preview.status.truncated");
+  }
+  return result;
 }
 
 luciole::DocumentPreview luciole::renderDocumentPreview(const DirectoryEntry& entry, int pixels, GCancellable* cancel) {

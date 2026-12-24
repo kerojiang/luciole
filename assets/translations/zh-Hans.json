@@ -300,7 +300,11 @@
       "temp-file": "无法创建临时脚本：{detail}",
       "too-many-actions": "模型一次返回的指令过多（上限 {limit} 条）。",
       "unsupported-language": "不支持的脚本语言：{language}",
-      "profile-save": "保存 AI 配置失败：{detail}"
+      "profile-save": "保存 AI 配置失败：{detail}",
+      "already-exists": "目标已存在：{path}",
+      "invalid-name": "无效的名称：{name}",
+      "missing-destination": "缺少目标路径。",
+      "missing-search": "缺少搜索的通配符或关键词。"
     },
     "safety": {
       "error": {
@@ -360,7 +364,22 @@
         "delete-ok": "已删除 {path}（移入回收站）",
         "delete-failed": "删除失败：{path}（{detail}）",
         "delete-cancelled": "已取消删除：{path}",
-        "script-cancelled": "已取消执行脚本。"
+        "script-cancelled": "已取消执行脚本。",
+        "copy-failed": "复制失败：{path}（{detail}）",
+        "copy-ok": "已复制：{path} → {destination}",
+        "edit-failed": "编辑失败：{path}（{detail}）",
+        "edit-ok": "已编辑：{path}（{bytes} 字节）",
+        "mkdir-failed": "创建目录失败：{path}（{detail}）",
+        "mkdir-ok": "已创建目录：{path}",
+        "move-failed": "移动失败：{path}（{detail}）",
+        "move-ok": "已移动：{path} → {destination}",
+        "rename-failed": "重命名失败：{path}（{detail}）",
+        "rename-ok": "已重命名：{path} → {destination}",
+        "search-failed": "搜索失败：{path}（{detail}）",
+        "search-ok": "在 {path} 下找到 {count} 条结果",
+        "web-search-ok": "联网搜索「{query}」完成，共 {count} 条结果。",
+        "web-search-failed": "联网搜索失败：{detail}",
+        "web-search-empty": "联网搜索「{query}」未返回结果。"
       },
       "copied": "已复制到剪贴板",
       "script-meta": "{language} 脚本",
@@ -379,7 +398,49 @@
       "attachment-file": "文件：{name}",
       "attachment-remove": "移除附件",
       "attachment-clipboard-failed": "无法从剪贴板读取图片或文件",
-      "attachment-only-prompt": "请查看附件。"
+      "attachment-only-prompt": "请查看附件。",
+      "retry": "重试",
+      "retry-hint": "请求失败。",
+      "usage": "Token：输入 {prompt} + 输出 {completion} = {total}",
+      "plan-title": "执行计划（{count} 步）",
+      "translate": "翻译输入框中的文字或图片（由模型自行判断原文语言）",
+      "translate-empty": "请先在输入框中输入要翻译的文字，或添加图片/文件附件。",
+      "translate-prompt": "请自行判断原文语言并翻译。如果是单词，还需输出音标（或发音）、组词和例句；如果是句子或文档，不要输出音标，需输出原文和对照的翻译。\n{text}",
+      "retrying": "正在重试…",
+      "file-path-empty": "请先输入文件路径。",
+      "file-picker": "从当前目录选择文件作为附件",
+      "file-picker-empty": "此目录为空",
+      "plan": {
+        "collapse": "收起",
+        "expand": "展开"
+      },
+      "continue": "继续",
+      "continue-hint": "已达单轮步骤上限，可继续当前任务",
+      "regenerate": "重新生成",
+      "edit-message": "编辑",
+      "upload-preview": "将上传附件：{files}",
+      "continuing": "正在继续任务…",
+      "regenerating": "正在重新生成…",
+      "edit-hint": "已载入上一条消息，修改后点击发送。",
+      "web-search-empty": "请输入搜索关键词。",
+      "web-searching": "正在联网搜索：{query}",
+      "web-search-off": "联网搜索已在设置中关闭。",
+      "usage-cached": "缓存命中 {cached}"
+    },
+    "plan": {
+      "read": "读取 {path}",
+      "read-image": "读取图片 {path}",
+      "list": "列出目录 {path}",
+      "search": "搜索 {path}",
+      "write": "写入 {path}",
+      "edit": "编辑 {path}",
+      "mkdir": "创建目录 {path}",
+      "move": "移动 {path} → {destination}",
+      "copy": "复制 {path} → {destination}",
+      "rename": "重命名 {path} → {destination}",
+      "delete": "删除 {path}（移入回收站）",
+      "script": "运行脚本（{language}）",
+      "web-search": "联网搜索：{query}"
     },
     "tool": {
       "error-missing": "路径不存在",
@@ -388,21 +449,56 @@
       "error-binary": "二进制文件",
       "error-encoding": "文件不是有效的 UTF-8 文本，无法读取",
       "error-io": "输入输出错误",
-      "truncated": "…（已截断，仅显示前 {bytes} 字节）"
+      "truncated": "…（已截断，仅显示前 {bytes} 字节）",
+      "error-range": "起始行 {offset} 超出文件范围。",
+      "range-truncated": "…（输出在 {bytes} 字节处截断）",
+      "search-truncated": "…（结果达到 {limit} 条上限）",
+      "list-truncated": "…（本页显示 {shown} 条，共 {total} 条；下一页 offset={offset}）",
+      "list-empty-range": "…（offset 超出范围，共 {total} 条）",
+      "error-regex": "正则表达式无效：{query}"
     },
     "status": {
-      "running": "正在执行脚本…"
+      "running": "正在执行脚本…",
+      "copying": "正在复制…",
+      "moving": "正在移动…",
+      "renaming": "正在重命名…"
     },
     "attachment": {
       "error": {
         "read": "无法读取文件：{path}",
-        "unsupported-image": "不支持的图片格式：{name}（支持 PNG、JPEG、WebP、GIF）",
-        "unsupported": "不支持的文件类型：{name}（仅支持文本文件和 PNG/JPEG/WebP/GIF 图片）",
+        "unsupported-image": "不支持的图片格式：{name}（支持 PNG、JPEG、WebP、GIF；HEIC/AVIF 等需先转换）",
+        "unsupported": "不支持的文件类型：{name}（支持 UTF-8 文本 ≤256KB、PDF/DOC/DOCX/ODT/EPUB、PNG/JPEG/WebP/GIF ≤8MB；不支持 HEIC/音视频）",
         "too-large": "文件过大：{name}（{size} 字节，上限 {limit} 字节）",
         "too-many": "附件数量已达上限（最多 {limit} 个）",
         "not-found": "文件不存在：{path}",
         "is-directory": "不能添加文件夹：{path}"
       }
+    },
+    "context": {
+      "trimmed": "为适应上下文预算，已裁剪较早的消息。"
+    },
+    "sandbox": {
+      "unavailable": "bubblewrap（bwrap）不可用，脚本将在无沙箱环境中运行。"
+    },
+    "session": {
+      "attachment": "附件：{name}",
+      "created": "已新建会话。",
+      "delete": "删除",
+      "deleted": "已删除对话。",
+      "export": "导出",
+      "export-failed": "导出失败：{detail}",
+      "exported": "已导出会话到：{path}",
+      "new": "新对话",
+      "role-assistant": "助手",
+      "role-tool": "工具结果",
+      "role-user": "用户",
+      "tool-calls": "工具调用：{tools}",
+      "untitled": "未命名会话",
+      "missing": "找不到当前会话",
+      "switched": "已切换到会话：{title}"
+    },
+    "knowledge": {
+      "context-header": "【本地知识库：{path}】"
     }
   },
   "app": {
@@ -830,7 +926,8 @@
       "source-replaced": "源项目已被移动或替换。请关闭对话框后重新选择。",
       "template-changed": "模板已更改。",
       "template-changed-reopen": "模板已更改。请关闭对话框后重新选择。",
-      "unsupported-folder": "请选择本地文件夹或以管理员身份访问的文件夹。"
+      "unsupported-folder": "请选择本地文件夹或以管理员身份访问的文件夹。",
+      "replace-file": "只能替换普通文件。"
     },
     "stage": {
       "cancelled": "已取消创建。",
@@ -2017,7 +2114,7 @@
   "settings": {
     "ai": {
       "api-key": {
-        "hint": "直接保存在 config.toml 中，不使用环境变量。",
+        "hint": "以明文保存在 config.toml（权限 0600，仅当前用户可读），不使用环境变量。",
         "label": "API Key",
         "placeholder": "例如 sk-..."
       },
@@ -2027,7 +2124,8 @@
         "placeholder": "例如 http://127.0.0.1:11434/v1"
       },
       "card": {
-        "connection": "连接"
+        "connection": "连接",
+        "safety": "脚本安全"
       },
       "enabled": {
         "hint": "关闭后，右键菜单的 AI 入口和搜索框的 AI 模式都会隐藏。",
@@ -2058,6 +2156,74 @@
         "hint": "先填写下方接口地址、API Key 和模型，再点 + 保存为新配置（原配置保持不变）。",
         "add": "添加配置",
         "remove": "删除当前配置"
+      },
+      "context-budget": {
+        "hint": "每次请求携带对话历史使用的软 Token 预算（2000-200000）。",
+        "label": "上下文预算",
+        "placeholder": "24000"
+      },
+      "safety": {
+        "blocked": {
+          "hint": "以逗号分隔的命令名，命中时直接拒绝执行；末尾 * 表示前缀匹配（如 mkfs*）。",
+          "label": "禁止命令",
+          "placeholder": "sudo, su, mkfs*"
+        },
+        "confirm": {
+          "hint": "执行存在风险点的脚本前要求用户确认。",
+          "label": "风险脚本需确认"
+        },
+        "sandbox": {
+          "hint": "bwrap 可用时在沙箱中运行脚本。",
+          "label": "沙箱运行脚本"
+        }
+      },
+      "test": {
+        "empty": "连接成功，但后端未返回模型列表。",
+        "failed": "连接失败：{detail}",
+        "label": "测试连接",
+        "ok": "连接成功：{count} 个模型（{models}）",
+        "row": "连接测试",
+        "row-hint": "使用当前配置请求 /models 并显示结果。",
+        "running": "正在测试连接…"
+      },
+      "tool-mode": {
+        "hint": "提示模式让模型输出 JSON 指令；原生模式使用 OpenAI tools/function calling。",
+        "label": "工具协议",
+        "native": "原生工具调用",
+        "prompt": "提示词 JSON"
+      },
+      "temperature": {
+        "label": "温度 (temperature)",
+        "hint": "0 表示使用后端默认；范围 0–2，数值越高越随机。",
+        "placeholder": "例如 0.7"
+      },
+      "max-tokens": {
+        "label": "最大输出 token",
+        "hint": "0 表示使用后端默认；范围 1–200000。",
+        "placeholder": "例如 2048"
+      },
+      "system-prompt": {
+        "label": "自定义系统提示",
+        "hint": "留空使用内置提示；填写后附加在内置规则之前。",
+        "placeholder": "可选，例如：回答时附带代码出处"
+      },
+      "headers": {
+        "label": "自定义请求头",
+        "hint": "每行一条 Name: Value；不能覆盖 Authorization、Content-Type 等保留头。",
+        "placeholder": "例如 X-Request-Source: Luciole"
+      },
+      "knowledge-dirs": {
+        "label": "本地知识库目录",
+        "hint": "每行一个绝对路径；索引其中 UTF-8 文本并在相关提问时注入片段。",
+        "placeholder": "例如 /home/user/notes"
+      },
+      "web-search": {
+        "label": "联网搜索来源",
+        "hint": "自动依次尝试必应和 DuckDuckGo Lite；无需 API Key。",
+        "auto": "自动（必应 → DuckDuckGo）",
+        "bing": "必应",
+        "duckduckgo": "DuckDuckGo Lite",
+        "off": "关闭"
       }
     },
     "browse-archives": {

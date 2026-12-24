@@ -19,8 +19,12 @@
 
 #include <algorithm>
 #include <cstddef>
+#include <filesystem>
 #include <glib.h>
+#include <memory>
 #include <string>
+#include <string_view>
+#include <system_error>
 #include <utility>
 
 using luciole::ui::AiMarkdownBlockKind;
@@ -184,12 +188,18 @@ AiPanelDialog::AiPanelDialog(
     std::function<void(const std::string&, const std::vector<luciole::ai::AiAttachment>&)> send,
     std::function<void()> stop, std::function<void()> confirmExecute, std::function<void()> cancelExecute,
     std::function<void()> close, std::function<void(const std::string&)> selectProfile,
-    std::function<bool()> pasteClipboard, std::function<void(const std::string&)> addFilePath
+    std::function<bool()> pasteClipboard, std::function<void(const std::string&)> addFilePath,
+    std::function<void(const std::string&)> selectSession, std::function<void()> newSession,
+    std::function<void()> exportSession, std::function<void()> retryRequest, std::function<void()> translate,
+    std::function<void()> deleteSession
 )
     : m_onSend(std::move(send)), m_onStop(std::move(stop)), m_onConfirmExecute(std::move(confirmExecute)),
       m_onCancelExecute(std::move(cancelExecute)), m_onClose(std::move(close)),
       m_onSelectProfile(std::move(selectProfile)), m_onPasteClipboard(std::move(pasteClipboard)),
-      m_onAddFilePath(std::move(addFilePath)) {
+      m_onAddFilePath(std::move(addFilePath)), m_onSelectSession(std::move(selectSession)),
+      m_onNewSession(std::move(newSession)), m_onExportSession(std::move(exportSession)),
+      m_onRetry(std::move(retryRequest)), m_onTranslate(std::move(translate)),
+      m_onDeleteSession(std::move(deleteSession)) {
   setDirection(FlexDirection::Vertical);
   setAlign(FlexAlign::Stretch);
   luciole::applyDialogStyle(*this);
@@ -275,6 +285,65 @@ AiPanelDialog::AiPanelDialog(
       )
   );
 
+  auto sessionSelect = std::make_unique<Select>();
+  m_sessionSelect = sessionSelect.get();
+  sessionSelect->setFontSize(Style::fontSizeCaption);
+  sessionSelect->setControlHeight(28.0F);
+  sessionSelect->setGlyphSize(12.0F);
+  sessionSelect->setMinWidth(180.0F);
+  sessionSelect->setMaxWidth(280.0F);
+  sessionSelect->setOnSelectionChanged([this](std::size_t index, std::string_view) {
+    if (index < m_sessionIds.size() && m_onSelectSession) {
+      m_onSelectSession(m_sessionIds[index]);
+    }
+  });
+  addChild(
+      ui::row(
+          {.align = FlexAlign::Center, .gap = Style::spaceSm}, std::move(sessionSelect),
+          ui::button(
+              {.text = i18n::tr("ai.session.new"),
+               .variant = ButtonVariant::Default,
+               .onClick =
+                   [this] {
+                     if (m_onNewSession) {
+                       m_onNewSession();
+                     }
+                   }}
+          ),
+          ui::button(
+              {.text = i18n::tr("ai.session.export"),
+               .glyph = "download",
+               .variant = ButtonVariant::Default,
+               .onClick =
+                   [this] {
+                     if (m_onExportSession) {
+                       m_onExportSession();
+                     }
+                   }}
+          ),
+          ui::button(
+              {.text = i18n::tr("ai.session.delete"),
+               .glyph = "trash",
+               .variant = ButtonVariant::Default,
+               .onClick =
+                   [this] {
+                     if (m_onDeleteSession) {
+                       m_onDeleteSession();
+                     }
+                   }}
+          ),
+          ui::spacer(),
+          ui::label(
+              {.out = &m_usageLabel,
+               .text = {},
+               .fontSize = Style::fontSizeCaption,
+               .color = captionColor,
+               .maxLines = 1,
+               .configure = literal}
+          )
+      )
+  );
+
   auto scroll = ui::scrollView(
       {.out = &m_scroll, .viewportPaddingH = 0.0F, .viewportPaddingV = 0.0F, .height = 520.0F, .flexGrow = 0.0F}
   );
@@ -330,7 +399,101 @@ AiPanelDialog::AiPanelDialog(
       )
   );
 
+  addChild(
+      ui::row(
+          {.out = &m_retryRow,
+           .align = FlexAlign::Center,
+           .justify = FlexJustify::Center,
+           .gap = Style::spaceSm,
+           .paddingV = Style::spaceXs,
+           .visible = false,
+           .participatesInLayout = false},
+          ui::label(
+              {.text = i18n::tr("ai.chat.retry-hint"),
+               .fontSize = Style::fontSizeCaption,
+               .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+               .maxLines = 1,
+               .configure = literal}
+          ),
+          ui::button(
+              {.text = i18n::tr("ai.chat.retry"),
+               .glyph = "refresh",
+               .variant = ButtonVariant::Default,
+               .onClick = [this] {
+                 if (m_onRetry) {
+                   m_onRetry();
+                 }
+               }}
+          )
+      )
+  );
+
+  buildTurnActions();
   buildComposer();
+}
+
+void AiPanelDialog::buildTurnActions() {
+  addChild(
+      ui::row(
+          {.out = &m_continueRow,
+           .align = FlexAlign::Center,
+           .justify = FlexJustify::Center,
+           .gap = Style::spaceSm,
+           .paddingV = Style::spaceXs,
+           .visible = false,
+           .participatesInLayout = false},
+          ui::label(
+              {.text = i18n::tr("ai.chat.continue-hint"),
+               .fontSize = Style::fontSizeCaption,
+               .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+               .maxLines = 1,
+               .configure = [](Label& label) { label.setUseMarkup(false); }}
+          ),
+          ui::button(
+              {.text = i18n::tr("ai.chat.continue"),
+               .glyph = "arrow-right",
+               .variant = ButtonVariant::Default,
+               .onClick = [this] {
+                 if (m_onContinue) {
+                   m_onContinue();
+                 }
+               }}
+          )
+      )
+  );
+
+  addChild(
+      ui::row(
+          {.out = &m_turnActionsRow,
+           .align = FlexAlign::Center,
+           .justify = FlexJustify::Center,
+           .gap = Style::spaceSm,
+           .paddingV = Style::spaceXs,
+           .visible = false,
+           .participatesInLayout = false},
+          ui::button(
+              {.text = i18n::tr("ai.chat.regenerate"),
+               .glyph = "refresh",
+               .variant = ButtonVariant::Ghost,
+               .onClick =
+                   [this] {
+                     if (m_onRegenerate) {
+                       m_onRegenerate();
+                     }
+                   }}
+          ),
+          ui::button(
+              {.text = i18n::tr("ai.chat.edit-message"),
+               .glyph = "pencil",
+               .variant = ButtonVariant::Ghost,
+               .onClick = [this] {
+                 if (m_onEditLastUser) {
+                   m_onEditLastUser();
+                 }
+               }}
+          )
+      )
+  );
 }
 
 void AiPanelDialog::buildComposer() {
@@ -341,6 +504,24 @@ void AiPanelDialog::buildComposer() {
            .gap = 2.0F,
            .visible = false,
            .participatesInLayout = false}
+      )
+  );
+
+  addChild(
+      ui::row(
+          {.out = &m_uploadPreviewRow,
+           .align = FlexAlign::Center,
+           .paddingV = 2.0F,
+           .paddingH = Style::spaceSm,
+           .visible = false,
+           .participatesInLayout = false},
+          ui::label(
+              {.out = &m_uploadPreview,
+               .fontSize = Style::fontSizeCaption,
+               .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+               .maxLines = 2,
+               .configure = [](Label& label) { label.setUseMarkup(false); }}
+          )
       )
   );
 
@@ -358,6 +539,13 @@ void AiPanelDialog::buildComposer() {
                .onSubmit = [this](const std::string&) { submitFilePath(); }}
           ),
           ui::button(
+              {.glyph = "folder",
+               .glyphSize = Style::baseGlyphSize,
+               .variant = ButtonVariant::Ghost,
+               .tooltip = i18n::tr("ai.chat.file-picker"),
+               .onClick = [this] { toggleFilePicker(); }}
+          ),
+          ui::button(
               {.text = i18n::tr("ai.chat.file-add"),
                .glyph = "plus",
                .variant = ButtonVariant::Default,
@@ -366,6 +554,46 @@ void AiPanelDialog::buildComposer() {
           ui::button({.text = i18n::tr("common.cancel"), .variant = ButtonVariant::Default, .onClick = [this] {
                         setAttachInputVisible(false);
                       }})
+      )
+  );
+
+  addChild(
+      ui::column(
+          {.out = &m_pickerRow,
+           .align = FlexAlign::Stretch,
+           .gap = Style::spaceXs,
+           .padding = Style::spaceSm,
+           .visible = false,
+           .participatesInLayout = false},
+          ui::row(
+              {.align = FlexAlign::Center, .gap = Style::spaceSm},
+              ui::button(
+                  {.text = "..",
+                   .variant = ButtonVariant::Ghost,
+                   .onClick =
+                       [this] {
+                         const std::filesystem::path current(m_pickerDirectory);
+                         const std::filesystem::path parent = current.parent_path();
+                         if (!parent.empty() && parent != current) {
+                           m_pickerDirectory = parent.string();
+                           refreshFilePicker();
+                         }
+                       }}
+              ),
+              ui::label(
+                  {.out = &m_pickerLabel,
+                   .fontSize = Style::fontSizeCaption,
+                   .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+                   .maxLines = 1,
+                   .ellipsize = TextEllipsize::End}
+              ),
+              ui::button(
+                  {.text = i18n::tr("common.cancel"),
+                   .variant = ButtonVariant::Ghost,
+                   .onClick = [this] { setFilePickerVisible(false); }}
+              )
+          ),
+          ui::column({.out = &m_pickerList, .align = FlexAlign::Stretch, .gap = 2.0F})
       )
   );
 
@@ -382,6 +610,22 @@ void AiPanelDialog::buildComposer() {
                .padding = Style::spaceXs,
                .width = 40.0F,
                .onClick = [this] { setAttachInputVisible(!attachInputVisible()); }}
+          ),
+          ui::button(
+              {.out = &m_translateButton,
+               .glyph = "language",
+               .glyphSize = Style::baseGlyphSize,
+               .controlHeight = 40.0F,
+               .variant = ButtonVariant::Ghost,
+               .tooltip = i18n::tr("ai.chat.translate"),
+               .padding = Style::spaceXs,
+               .width = 40.0F,
+               .onClick =
+                   [this] {
+                     if (m_onTranslate) {
+                       m_onTranslate();
+                     }
+                   }}
           ),
           ui::input(
               {.out = &m_input,
@@ -609,8 +853,42 @@ void AiPanelDialog::refreshAttachments() {
   const bool visible = !m_pendingAttachments.empty();
   m_attachmentsRow->setVisible(visible);
   m_attachmentsRow->setParticipatesInLayout(visible);
+  refreshUploadPreview();
   updateSendEnabled();
   layoutChanged();
+}
+
+void AiPanelDialog::refreshUploadPreview() {
+  if (m_uploadPreviewRow == nullptr || m_uploadPreview == nullptr) {
+    return;
+  }
+  const bool hasAttachments = !m_pendingAttachments.empty();
+  if (hasAttachments) {
+    std::string list;
+    for (const auto& attachment : m_pendingAttachments) {
+      if (!list.empty()) {
+        list += "；";
+      }
+      list += attachment.name;
+      list += " (";
+      list += std::to_string(attachment.data.size());
+      list += " B)";
+      if (attachment.kind == luciole::ai::AiAttachmentKind::Text && !attachment.data.empty()) {
+        std::string snippet = attachment.data.substr(0, 40);
+        std::erase_if(snippet, [](char c) { return c == '\n' || c == '\r' || c == '\t'; });
+        if (attachment.data.size() > 40) {
+          snippet += "…";
+        }
+        if (!snippet.empty()) {
+          list += ": ";
+          list += snippet;
+        }
+      }
+    }
+    m_uploadPreview->setText(i18n::tr("ai.chat.upload-preview", "files", list));
+  }
+  m_uploadPreviewRow->setVisible(hasAttachments);
+  m_uploadPreviewRow->setParticipatesInLayout(hasAttachments);
 }
 
 bool AiPanelDialog::attachInputVisible() const { return m_fileRow != nullptr && m_fileRow->visible(); }
@@ -626,8 +904,11 @@ void AiPanelDialog::setAttachInputVisible(bool visible) {
   if (m_fileRow == nullptr) {
     return;
   }
-  if (!visible && m_fileInput != nullptr) {
-    m_fileInput->setValue({});
+  if (!visible) {
+    if (m_fileInput != nullptr) {
+      m_fileInput->setValue({});
+    }
+    setFilePickerVisible(false);
   }
   m_fileRow->setVisible(visible);
   m_fileRow->setParticipatesInLayout(visible);
@@ -640,6 +921,7 @@ void AiPanelDialog::submitFilePath() {
   }
   const std::string path = trimmed(m_fileInput->value());
   if (path.empty()) {
+    addToolMessage(i18n::tr("ai.chat.file-path-empty"), true);
     return;
   }
   m_fileInput->setValue({});
@@ -647,6 +929,88 @@ void AiPanelDialog::submitFilePath() {
   if (m_onAddFilePath) {
     m_onAddFilePath(path);
   }
+}
+
+bool AiPanelDialog::filePickerVisible() const { return m_pickerRow != nullptr && m_pickerRow->visible(); }
+
+void AiPanelDialog::setFilePickerVisible(bool visible) {
+  if (m_pickerRow == nullptr) {
+    return;
+  }
+  m_pickerRow->setVisible(visible);
+  m_pickerRow->setParticipatesInLayout(visible);
+  layoutChanged();
+}
+
+void AiPanelDialog::toggleFilePicker() {
+  if (filePickerVisible()) {
+    setFilePickerVisible(false);
+    return;
+  }
+  setAttachInputVisible(true);
+  std::error_code ec;
+  const std::string base = m_contextDirectory.empty() ? std::filesystem::current_path(ec).string() : m_contextDirectory;
+  std::string resolved = std::filesystem::weakly_canonical(base, ec).string();
+  m_pickerDirectory = ec ? base : resolved;
+  refreshFilePicker();
+  setFilePickerVisible(true);
+}
+
+void AiPanelDialog::refreshFilePicker() {
+  if (m_pickerList == nullptr || m_pickerLabel == nullptr) {
+    return;
+  }
+  m_pickerLabel->setText(m_pickerDirectory);
+  while (!m_pickerList->children().empty()) {
+    m_pickerList->removeChild(m_pickerList->children().front().get());
+  }
+  std::error_code ec;
+  std::vector<std::pair<std::string, std::string>> entries;
+  for (std::filesystem::directory_iterator it(m_pickerDirectory, ec), end; !ec && it != end; it.increment(ec)) {
+    std::error_code entryEc;
+    const bool isDir = it->is_directory(entryEc);
+    const std::string raw = it->path().filename().string();
+    gchar* validName = g_utf8_make_valid(raw.data(), static_cast<gssize>(raw.size()));
+    std::string name = validName != nullptr ? std::string(validName) : std::string();
+    g_free(validName);
+    if (isDir) {
+      name += '/';
+    }
+    entries.emplace_back(std::move(name), it->path().string());
+  }
+  std::ranges::sort(entries, [](const auto& a, const auto& b) { return a.first < b.first; });
+  constexpr std::size_t kMaxPickerEntries = 40;
+  for (std::size_t i = 0; i < entries.size() && i < kMaxPickerEntries; ++i) {
+    const std::string display = entries[i].first;
+    const std::string path = entries[i].second;
+    m_pickerList->addChild(ui::button({.text = display, .variant = ButtonVariant::Ghost, .onClick = [this, path] {
+                                         pickFile(path);
+                                       }}));
+  }
+  if (entries.empty()) {
+    m_pickerList->addChild(
+        ui::label(
+            {.text = i18n::tr("ai.chat.file-picker-empty"),
+             .fontSize = Style::fontSizeCaption,
+             .color = colorSpecFromRole(ColorRole::OnSurfaceVariant)}
+        )
+    );
+  }
+}
+
+void AiPanelDialog::pickFile(const std::string& path) {
+  std::error_code ec;
+  if (std::filesystem::is_directory(path, ec)) {
+    const std::string resolved = std::filesystem::weakly_canonical(path, ec).string();
+    m_pickerDirectory = ec ? path : resolved;
+    refreshFilePicker();
+    return;
+  }
+  setFilePickerVisible(false);
+  if (m_fileInput != nullptr) {
+    m_fileInput->setValue(path);
+  }
+  submitFilePath();
 }
 
 Flex* AiPanelDialog::addBubbleRow(FlexJustify justify, bool assistant, ColorSpec fill, float maxWidth, float padding) {
@@ -684,6 +1048,7 @@ void AiPanelDialog::scrollToBottom() {
 }
 
 void AiPanelDialog::setContext(const std::string& directory, const std::vector<std::string>& selectedFiles) {
+  m_contextDirectory = directory;
   if (m_context == nullptr) {
     return;
   }
@@ -711,10 +1076,12 @@ void AiPanelDialog::addUserMessage(const std::string& text, const std::vector<lu
       addBubbleRow(FlexJustify::End, false, colorSpecFromRole(ColorRole::PrimaryContainer), 600.0F, Style::spaceSm);
   const float contentWidth = innerWidth(600.0F);
   if (!trimmed(text).empty()) {
-    bubble->addChild(makeSelectableText(
+    auto message = makeSelectableText(
         text, Style::fontSizeBody, FontWeight::Normal, colorSpecFromRole(ColorRole::OnPrimaryContainer), contentWidth,
         false, [this] { notifyCopied(); }
-    ));
+    );
+    message->setSelectionFillRole(ColorRole::OnPrimaryContainer, 0.35F);
+    bubble->addChild(std::move(message));
   }
   for (const auto& attachment : attachments) {
     const std::string label = i18n::tr(
@@ -758,6 +1125,74 @@ void AiPanelDialog::addToolMessage(const std::string& text, bool error) {
            .configure = [](Label& label) { label.setUseMarkup(false); }}
       )
   );
+  m_messages->addChild(std::move(row));
+  layoutChanged();
+}
+
+void AiPanelDialog::addPlanMessage(const std::vector<std::string>& steps) {
+  if (steps.empty() || m_messages == nullptr) {
+    return;
+  }
+  std::string lines;
+  for (std::size_t index = 0; index < steps.size(); ++index) {
+    if (!lines.empty()) {
+      lines += '\n';
+    }
+    lines += std::to_string(index + 1);
+    lines += ". ";
+    lines += steps[index];
+  }
+  Flex* columnPtr = nullptr;
+  auto column = ui::column(
+      {.out = &columnPtr,
+       .align = FlexAlign::Stretch,
+       .gap = 4.0F,
+       .padding = Style::spaceSm,
+       .fill = colorSpecFromRole(ColorRole::SurfaceContainerLow),
+       .styleRadius = Style::radiusMd,
+       .maxWidth = 640.0F}
+  );
+  Label* stepsLabel = nullptr;
+  auto stepsNode = ui::label(
+      {.out = &stepsLabel,
+       .text = lines,
+       .fontSize = Style::fontSizeCaption,
+       .color = colorSpecFromRole(ColorRole::OnSurface),
+       .maxWidth = innerWidth(640.0F),
+       .maxLines = 0,
+       .configure = [](Label& label) { label.setUseMarkup(false); }}
+  );
+  auto toggleSlot = std::make_shared<Button*>(nullptr);
+  columnPtr->addChild(
+      ui::row(
+          {.align = FlexAlign::Center, .gap = Style::spaceSm},
+          ui::label(
+              {.text = i18n::tr("ai.chat.plan-title", "count", static_cast<long long>(steps.size())),
+               .fontSize = Style::fontSizeCaption,
+               .color = colorSpecFromRole(ColorRole::OnSurfaceVariant),
+               .maxWidth = innerWidth(640.0F),
+               .maxLines = 0,
+               .configure = [](Label& label) { label.setUseMarkup(false); }}
+          ),
+          ui::button(
+              {.out = toggleSlot.get(),
+               .text = i18n::tr("ai.chat.plan.collapse"),
+               .variant = ButtonVariant::Ghost,
+               .onClick = [stepsLabel, toggleSlot] {
+                 Button* toggle = *toggleSlot;
+                 if (stepsLabel == nullptr || toggle == nullptr) {
+                   return;
+                 }
+                 const bool expanded = stepsLabel->visible();
+                 stepsLabel->setVisible(!expanded);
+                 stepsLabel->setParticipatesInLayout(!expanded);
+                 toggle->setText(expanded ? i18n::tr("ai.chat.plan.expand") : i18n::tr("ai.chat.plan.collapse"));
+               }}
+          )
+      )
+  );
+  columnPtr->addChild(std::move(stepsNode));
+  auto row = ui::row({.align = FlexAlign::Center, .justify = FlexJustify::Center, .paddingV = 4.0F}, std::move(column));
   m_messages->addChild(std::move(row));
   layoutChanged();
 }
@@ -1010,6 +1445,9 @@ void AiPanelDialog::setConfigurationEnabled(bool enabled) {
   if (m_attachButton != nullptr) {
     m_attachButton->setEnabled(enabled);
   }
+  if (m_translateButton != nullptr) {
+    m_translateButton->setEnabled(enabled);
+  }
   if (m_fileInput != nullptr) {
     m_fileInput->setEnabled(enabled);
   }
@@ -1041,5 +1479,151 @@ void AiPanelDialog::setConfirmationVisible(bool visible, std::string_view messag
   }
   m_confirmRow->setVisible(visible);
   m_confirmRow->setParticipatesInLayout(visible);
+  markLayoutDirty();
+}
+
+void AiPanelDialog::setSessions(
+    const std::vector<std::pair<std::string, std::string>>& sessions, const std::string& activeId
+) {
+  if (m_sessionSelect == nullptr) {
+    return;
+  }
+  m_sessionIds.clear();
+  std::vector<std::string> options;
+  options.reserve(sessions.size());
+  std::size_t activeIndex = 0;
+  for (std::size_t index = 0; index < sessions.size(); ++index) {
+    m_sessionIds.push_back(sessions[index].first);
+    options.push_back(sessions[index].second);
+    if (sessions[index].first == activeId) {
+      activeIndex = index;
+    }
+  }
+  m_sessionSelect->setOptions(std::move(options));
+  if (m_sessionIds.empty()) {
+    m_sessionSelect->clearSelection();
+  } else {
+    m_sessionSelect->setSelectedIndexSilently(activeIndex);
+  }
+  m_sessionSelect->setEnabled(m_configEnabled);
+  markLayoutDirty();
+}
+
+void AiPanelDialog::clearMessages() {
+  if (m_messages != nullptr) {
+    while (!m_messages->children().empty()) {
+      m_messages->removeChild(m_messages->children().back().get());
+    }
+  }
+  m_thinkingRow = nullptr;
+  m_thinkingSpinner = nullptr;
+  m_thinkingLabel = nullptr;
+  m_thinkingElapsed = nullptr;
+  m_streamRow = nullptr;
+  m_streamLabel = nullptr;
+  m_streamText.clear();
+  if (m_thinkingTimer != 0) {
+    g_source_remove(m_thinkingTimer);
+    m_thinkingTimer = 0;
+  }
+  markLayoutDirty();
+}
+
+void AiPanelDialog::beginStreaming() {
+  if (m_messages == nullptr) {
+    return;
+  }
+  endStreaming();
+  Flex* rowPtr = nullptr;
+  auto row = ui::row({.out = &rowPtr, .align = FlexAlign::Start, .justify = FlexJustify::Start, .gap = Style::spaceSm});
+  rowPtr->addChild(makeAvatar("robot", ColorRole::SecondaryContainer, ColorRole::OnSecondaryContainer));
+  Flex* bubblePtr = nullptr;
+  auto bubble = ui::column(
+      {.out = &bubblePtr,
+       .align = FlexAlign::Stretch,
+       .gap = 4.0F,
+       .padding = Style::spaceSm,
+       .fill = colorSpecFromRole(ColorRole::SurfaceContainerHigh),
+       .styleRadius = Style::radiusMd,
+       .maxWidth = 640.0F}
+  );
+  bubblePtr->addChild(
+      ui::label(
+          {.out = &m_streamLabel,
+           .text = {},
+           .fontSize = Style::fontSizeBody,
+           .color = colorSpecFromRole(ColorRole::OnSurface),
+           .maxWidth = innerWidth(640.0F),
+           .maxLines = 0,
+           .configure = [](Label& label) { label.setUseMarkup(false); }}
+      )
+  );
+  rowPtr->addChild(std::move(bubble));
+  m_streamRow = rowPtr;
+  m_streamText.clear();
+  m_messages->addChild(std::move(row));
+  layoutChanged();
+}
+
+void AiPanelDialog::appendStreamDelta(std::string_view delta) {
+  if (m_streamRow == nullptr || m_streamLabel == nullptr) {
+    return;
+  }
+  m_streamText.append(delta);
+  m_streamLabel->setText(m_streamText);
+  layoutChanged();
+}
+
+void AiPanelDialog::endStreaming() {
+  if (m_streamRow != nullptr && m_messages != nullptr) {
+    m_messages->removeChild(m_streamRow);
+    layoutChanged();
+  }
+  m_streamRow = nullptr;
+  m_streamLabel = nullptr;
+  m_streamText.clear();
+}
+
+void AiPanelDialog::setRetryVisible(bool visible) {
+  if (m_retryRow == nullptr) {
+    return;
+  }
+  m_retryRow->setVisible(visible);
+  m_retryRow->setParticipatesInLayout(visible);
+  markLayoutDirty();
+}
+
+void AiPanelDialog::setContinueHandler(std::function<void()> handler) { m_onContinue = std::move(handler); }
+
+void AiPanelDialog::setContinueVisible(bool visible) {
+  if (m_continueRow == nullptr) {
+    return;
+  }
+  m_continueRow->setVisible(visible);
+  m_continueRow->setParticipatesInLayout(visible);
+  markLayoutDirty();
+}
+
+bool AiPanelDialog::continueVisible() const { return m_continueRow != nullptr && m_continueRow->visible(); }
+
+void AiPanelDialog::setTurnActions(std::function<void()> regenerate, std::function<void()> editLastUser) {
+  m_onRegenerate = std::move(regenerate);
+  m_onEditLastUser = std::move(editLastUser);
+}
+
+void AiPanelDialog::setTurnActionsVisible(bool visible) {
+  if (m_turnActionsRow == nullptr) {
+    return;
+  }
+  m_turnActionsRow->setVisible(visible);
+  m_turnActionsRow->setParticipatesInLayout(visible);
+  markLayoutDirty();
+}
+
+void AiPanelDialog::setUsageText(std::string_view text) {
+  if (m_usageLabel == nullptr) {
+    return;
+  }
+  m_usageLabel->setText(text);
   markLayoutDirty();
 }

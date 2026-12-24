@@ -1,6 +1,7 @@
 #include "ui/dialogs/settings_dialog.h"
 
 #if LUCIOLE_WITH_AI
+#include "ai/ai_client.h"
 #include "ai/ai_config.h"
 #endif
 #include "i18n/i18n.h"
@@ -18,9 +19,13 @@
 #include "util/string_utils.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
+#include <expected>
 #include <format>
+#include <sstream>
 #include <utility>
+#include <vector>
 
 namespace {
   using P = luciole::BrowserPreference;
@@ -132,6 +137,14 @@ namespace {
   }
 #endif
 } // namespace
+
+SettingsDialog::~SettingsDialog() {
+#if LUCIOLE_WITH_AI
+  if (m_lifetime) {
+    m_lifetime.reset();
+  }
+#endif
+}
 
 #if LUCIOLE_WITH_AI
 SettingsDialog::SettingsDialog(
@@ -923,6 +936,135 @@ void SettingsDialog::addKeybinds() {
 }
 
 #if LUCIOLE_WITH_AI
+void SettingsDialog::addAiConnectionTest() {
+  Label* result = nullptr;
+  auto row = ui::row(
+      {.align = FlexAlign::Center, .gap = 8.0F},
+      ui::button(
+          {.text = i18n::tr("settings.ai.test.label"),
+           .variant = ButtonVariant::Default,
+           .onClick =
+               [this, result] {
+                 if (!commitAiInputs()) {
+                   return;
+                 }
+                 setStatus(i18n::tr("settings.ai.test.running"), false);
+                 const auto config = m_ai;
+                 const std::weak_ptr<int> lifetime = m_lifetime;
+                 luciole::ai::AiClient::listModelsAsync(
+                     config, [this, lifetime, result](std::expected<std::vector<std::string>, std::string> models) {
+                       if (lifetime.expired()) {
+                         return;
+                       }
+                       if (!models) {
+                         setStatus(i18n::tr("settings.ai.test.failed", "detail", models.error()), true);
+                         return;
+                       }
+                       std::string list;
+                       for (std::size_t index = 0; index < models->size() && index < 8; ++index) {
+                         if (!list.empty()) {
+                           list += ", ";
+                         }
+                         list += (*models)[index];
+                       }
+                       if (models->size() > 8) {
+                         list += ", …";
+                       }
+                       const std::string text = models->empty()
+                           ? i18n::tr("settings.ai.test.empty")
+                           : i18n::tr(
+                                 "settings.ai.test.ok", "count", static_cast<long>(models->size()), "models", list
+                             );
+                       setStatus(text, false);
+                       if (result != nullptr) {
+                         result->setText(text);
+                       }
+                     }
+                 );
+               }}
+      ),
+      ui::label(
+          {.out = &result,
+           .text = {},
+           .fontSize = Style::fontSizeCaption,
+           .maxLines = 2,
+           .flexGrow = 1.0F,
+           .configure = [](Label& label) { label.setUseMarkup(false); }}
+      )
+  );
+  addAiRow(i18n::tr("settings.ai.test.row"), i18n::tr("settings.ai.test.row-hint"), std::move(row));
+}
+
+void SettingsDialog::addAiTuningInputs() {
+  addAiInput(
+      i18n::tr("settings.ai.temperature.label"), i18n::tr("settings.ai.temperature.hint"),
+      i18n::tr("settings.ai.temperature.placeholder"), false,
+      [](const luciole::ai::AiConfig& config) {
+        return config.temperature > 0.0 ? std::format("{:g}", config.temperature) : std::string();
+      },
+      [](luciole::ai::AiConfig& config, const std::string& value) {
+        try {
+          config.temperature = value.empty() ? 0.0 : std::clamp(std::stod(value), 0.0, 2.0);
+        } catch (const std::exception&) {
+          config.temperature = 0.0;
+        }
+      }
+  );
+  addAiInput(
+      i18n::tr("settings.ai.max-tokens.label"), i18n::tr("settings.ai.max-tokens.hint"),
+      i18n::tr("settings.ai.max-tokens.placeholder"), false,
+      [](const luciole::ai::AiConfig& config) {
+        return config.maxTokens > 0 ? std::to_string(config.maxTokens) : std::string();
+      },
+      [](luciole::ai::AiConfig& config, const std::string& value) {
+        try {
+          config.maxTokens = value.empty() ? 0 : std::clamp(std::stoi(value), 0, 200000);
+        } catch (const std::exception&) {
+          config.maxTokens = 0;
+        }
+      }
+  );
+  addAiInput(
+      i18n::tr("settings.ai.system-prompt.label"), i18n::tr("settings.ai.system-prompt.hint"),
+      i18n::tr("settings.ai.system-prompt.placeholder"), false,
+      [](const luciole::ai::AiConfig& config) { return config.systemPrompt; },
+      [](luciole::ai::AiConfig& config, const std::string& value) { config.systemPrompt = value; }
+  );
+  addAiInput(
+      i18n::tr("settings.ai.headers.label"), i18n::tr("settings.ai.headers.hint"),
+      i18n::tr("settings.ai.headers.placeholder"), false,
+      [](const luciole::ai::AiConfig& config) { return config.headers; },
+      [](luciole::ai::AiConfig& config, const std::string& value) { config.headers = value; }
+  );
+  addAiInput(
+      i18n::tr("settings.ai.knowledge-dirs.label"), i18n::tr("settings.ai.knowledge-dirs.hint"),
+      i18n::tr("settings.ai.knowledge-dirs.placeholder"), false,
+      [](const luciole::ai::AiConfig& config) {
+        std::string joined;
+        for (const auto& dir : config.knowledgeDirs) {
+          if (!joined.empty()) {
+            joined += '\n';
+          }
+          joined += dir;
+        }
+        return joined;
+      },
+      [](luciole::ai::AiConfig& config, const std::string& value) {
+        config.knowledgeDirs.clear();
+        std::istringstream lines(value);
+        std::string line;
+        while (std::getline(lines, line)) {
+          const auto first = line.find_first_not_of(" \t\r");
+          if (first == std::string::npos) {
+            continue;
+          }
+          const auto last = line.find_last_not_of(" \t\r");
+          config.knowledgeDirs.push_back(line.substr(first, last - first + 1));
+        }
+      }
+  );
+}
+
 void SettingsDialog::addAiPage() {
   section(i18n::tr("settings.section.ai"), "sparkles");
   card(i18n::tr("settings.ai.card.connection"));
@@ -1055,6 +1197,114 @@ void SettingsDialog::addAiPage() {
       [](const luciole::ai::AiConfig& config) { return config.model; },
       [](luciole::ai::AiConfig& config, const std::string& value) { config.model = value; }
   );
+
+  {
+    auto select = std::make_unique<Select>();
+    auto* modeSelect = select.get();
+    modeSelect->setMinWidth(220.0F);
+    modeSelect->setMaxWidth(220.0F);
+    modeSelect->setFontSize(Style::fontSizeCaption);
+    modeSelect->setControlHeight(Style::controlHeight);
+    modeSelect->setOptions({i18n::tr("settings.ai.tool-mode.prompt"), i18n::tr("settings.ai.tool-mode.native")});
+    modeSelect->setOnSelectionChanged([this](std::size_t index, std::string_view) {
+      const std::string value = index == 1 ? "native" : "prompt";
+      if (value == m_ai.toolMode) {
+        return;
+      }
+      (void)updateAi([&value](luciole::ai::AiConfig& config) { config.toolMode = value; });
+    });
+    addAiRow(i18n::tr("settings.ai.tool-mode.label"), i18n::tr("settings.ai.tool-mode.hint"), std::move(select));
+    m_aiRows.emplace_back([this, modeSelect] {
+      modeSelect->setSelectedIndexSilently(m_ai.toolMode == "native" ? 1 : 0);
+    });
+  }
+  {
+    auto select = std::make_unique<Select>();
+    auto* webSearchSelect = select.get();
+    webSearchSelect->setMinWidth(220.0F);
+    webSearchSelect->setMaxWidth(220.0F);
+    webSearchSelect->setFontSize(Style::fontSizeCaption);
+    webSearchSelect->setControlHeight(Style::controlHeight);
+    webSearchSelect->setOptions(
+        {i18n::tr("settings.ai.web-search.auto"), i18n::tr("settings.ai.web-search.bing"),
+         i18n::tr("settings.ai.web-search.duckduckgo"), i18n::tr("settings.ai.web-search.off")}
+    );
+    webSearchSelect->setOnSelectionChanged([this](std::size_t index, std::string_view) {
+      static constexpr std::array<std::string_view, 4> kProviders{"auto", "bing", "duckduckgo", "off"};
+      if (index >= kProviders.size()) {
+        return;
+      }
+      const std::string value(kProviders[index]);
+      if (value == m_ai.webSearchProvider) {
+        return;
+      }
+      updateAi([&value](luciole::ai::AiConfig& config) { config.webSearchProvider = value; });
+    });
+    addAiRow(i18n::tr("settings.ai.web-search.label"), i18n::tr("settings.ai.web-search.hint"), std::move(select));
+    m_aiRows.emplace_back([this, webSearchSelect] {
+      static constexpr std::array<std::string_view, 4> kProviders{"auto", "bing", "duckduckgo", "off"};
+      const auto* const found = std::ranges::find(kProviders, m_ai.webSearchProvider);
+      const auto index = found == kProviders.end() ? 0 : static_cast<std::size_t>(found - kProviders.begin());
+      webSearchSelect->setSelectedIndexSilently(index);
+    });
+  }
+  addAiInput(
+      i18n::tr("settings.ai.context-budget.label"), i18n::tr("settings.ai.context-budget.hint"),
+      i18n::tr("settings.ai.context-budget.placeholder"), false,
+      [](const luciole::ai::AiConfig& config) { return std::to_string(config.contextBudgetTokens); },
+      [](luciole::ai::AiConfig& config, const std::string& value) {
+        try {
+          config.contextBudgetTokens = std::clamp(std::stoi(value), 2000, 200000);
+        } catch (const std::exception&) {
+        }
+      }
+  );
+  addAiTuningInputs();
+
+  card(i18n::tr("settings.ai.card.safety"));
+  addAiToggle(
+      i18n::tr("settings.ai.safety.confirm.label"), i18n::tr("settings.ai.safety.confirm.hint"),
+      [](const luciole::ai::AiConfig& config) { return config.safety.requireConfirmation; },
+      [](luciole::ai::AiConfig& config, bool value) { config.safety.requireConfirmation = value; }
+  );
+  addAiToggle(
+      i18n::tr("settings.ai.safety.sandbox.label"), i18n::tr("settings.ai.safety.sandbox.hint"),
+      [](const luciole::ai::AiConfig& config) { return config.safety.sandbox; },
+      [](luciole::ai::AiConfig& config, bool value) { config.safety.sandbox = value; }
+  );
+  addAiInput(
+      i18n::tr("settings.ai.safety.blocked.label"), i18n::tr("settings.ai.safety.blocked.hint"),
+      i18n::tr("settings.ai.safety.blocked.placeholder"), false,
+      [](const luciole::ai::AiConfig& config) {
+        std::string result;
+        for (const auto& command : config.safety.blockedCommands) {
+          if (!result.empty()) {
+            result += ", ";
+          }
+          result += command;
+        }
+        return result;
+      },
+      [](luciole::ai::AiConfig& config, const std::string& value) {
+        std::vector<std::string> commands;
+        std::string current;
+        for (const char ch : value) {
+          if (ch == ',' || ch == '\n' || ch == ' ' || ch == '\t') {
+            if (!current.empty()) {
+              commands.push_back(current);
+              current.clear();
+            }
+          } else {
+            current.push_back(ch);
+          }
+        }
+        if (!current.empty()) {
+          commands.push_back(current);
+        }
+        config.safety.blockedCommands = std::move(commands);
+      }
+  );
+  addAiConnectionTest();
 
   syncAi();
 }

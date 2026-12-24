@@ -66,7 +66,7 @@ Luciole plus 基于上游 Luciole 1.3.0，新增集成 AI 助手、SMB 文件夹
 - **位置：** 自适应侧边栏，包含共享书签、已挂载磁盘、LUKS 解锁提示和可选的文件夹树
 - **网络位置：** 将 SFTP、SMB、FTP/FTPS、WebDAV 和 NFS 目录当作普通文件夹使用，包括 SMB 服务器共享列表、自动发现（WS-Discovery、DNS-SD 以及标准端口的本地子网探测）和服务端重命名、复制、移动
 - **文件夹共享：** 通过 Samba usershares 以 SMB 方式共享本地文件夹，支持备注、可写和访客选项
-- **AI 助手：** 可选的自绘面板，对接 OpenAI 兼容接口，支持 Markdown 回复、当前目录与选中项上下文、文件列举、文本与图片读取/写入，以及生成 Bash 或 Python 脚本（试运行、显式确认和可配置的禁用命令列表）
+- **AI 助手：** 可选的自绘面板，对接 OpenAI 兼容接口，支持 Markdown 回复、SSE 流式输出、多会话与导出、当前目录与选中项上下文、可撤销的文件操作（新建、编辑、移动、复制、重命名、创建目录、搜索、删除）、文本与图片读取、文档文本附件，以及经风险评估与可选 bubblewrap 沙箱的 Bash/Python 脚本执行
 - **文件选择器：** 通过 [portal 后端](docs/user/file-picker.md) 向其他应用提供 Luciole 的「打开」和「保存」对话框
 - **桌面集成：** SFTP、SMB、FTP/FTPS、WebDAV 与 NFS 位置、打开方式、终端操作以及[自定义脚本](docs/user/scripts.md)
 - **配置：** 内置设置（含 AI 助手）、热重载 TOML、图标主题和可自定义配色
@@ -78,8 +78,9 @@ Luciole plus 基于上游 Luciole 1.3.0（包含 #542 解压冲突修复）。�
 - **AI 助手**
   - 新增可选面板，可通过工具栏 AI 按钮或右键菜单中的 **AI Assistant** 条目打开，使用 Luciole 自研 C++ UI 工具包绘制（不依赖 GTK 或 Qt）。
   - 对接 OpenAI 兼容的 `/chat/completions` 接口（例如 OpenAI、OpenRouter 或 Ollama），在 **设置 → AI** 或 `config.toml` 的 `[ai]` / `[ai.safety]` 表中配置；API 密钥保存在 `config.toml` 中，不使用环境变量。
-  - 在本地文件夹中工作，以当前目录和选中项为上下文。模型可以列举、读取文本与图片、写入文件，并可提出 Bash 或 Python 脚本供试运行或执行。`read_image` 会把当前工作目录内的 PNG/JPEG/WebP/GIF 图片作为视觉附件加入上下文；配合 `run_script` 调用截图工具（例如 Wayland 下的 `grim` 或 X11 下的 `import`）即可查看当前桌面画面并按截图结果继续操作。试运行不会改动任何内容；开启 **Require confirmation** 时，执行请求需要显式点击 **Run**/**Cancel** 确认。所有脚本在运行前都会经过静态安全检查。
-  - 静态安全检查会拦截包含已配置禁用命令的脚本（默认：`sudo`、`su`、`rm`、`mkfs`、`dd`、`shutdown`、`reboot`）；未列出的命令允许执行。执行删除、移动、复制、写入或权限变更的脚本会附带警告提示。
+  - 在本地文件夹中工作，以当前目录和选中项为上下文（每次请求前刷新）。模型可以列举目录、搜索文件（文件名通配符与内容关键词）、分页读取文本、读取图片、新建/编辑文件、移动/复制/重命名文件或目录、创建目录、删除文件（移入回收站），以及提出 Bash 或 Python 脚本。文件操作全部通过 Luciole 原生事务栈执行，可按 Ctrl+Z 撤销；`read_image` 会把当前工作目录内的 PNG/JPEG/WebP/GIF 图片作为视觉附件加入上下文，配合 `run_script` 调用截图工具（例如 Wayland 下的 `grim` 或 X11 下的 `import`）即可查看当前桌面画面并按截图结果继续操作。
+  - 脚本在运行前经过本地静态风险评估：只读且路径位于工作目录内的脚本直接执行；有风险的脚本列出具体风险点并在 **Require confirmation** 开启时等待显式点击 **Run**/**Cancel** 确认；包含提权或系统破坏操作的脚本直接拒绝。禁用命令列表可在 `[ai.safety]` 的 `blocked_commands` 中配置，支持 `mkfs*` 这样的前缀通配。开启 `sandbox` 时通过 bubblewrap 在只读根文件系统、临时 `/tmp` 和仅可写工作目录的沙箱中运行脚本，缺少 `bwrap` 时自动回退并在输出中提示。
+  - 支持 SSE 流式输出与失败重试（已输出部分内容后不重试）；请求前按 `context_budget` 估算 token 并裁剪最早的历史消息，工具调用与结果成组保留。会话按工作目录保存在 `$XDG_CONFIG_HOME/luciole/ai-sessions`，面板可切换、新建、删除和导出为 Markdown。`tool_mode` 可选择 `prompt`（JSON 动作协议）或 `native`（OpenAI tools/function calling）。支持上传图片与文本文件，DOC、DOCX、ODT、EPUB 与 PDF 附件会提取文本（PDF 依赖 `pdftotext`）；输入区的翻译按钮可翻译输入框中的文字或待发送的图片/文件附件，由模型自行判断原文语言并翻译；多步批量操作执行前会先显示执行计划；**设置 → AI** 提供模型连接测试。
   - 回复以 Markdown 渲染：标题、段落、列表、引用、围栏代码块、表格、分隔线、粗体、斜体、删除线、行内代码和链接；长回复自动换行并滚动，不会被截断。
   - 输入法候选窗跟随 AI 面板中的光标位置。
   - 可随时点击「停止」按钮打断正在生成的回复（只有用户点「停止」或取消确认才会放弃未完成的任务）；输入框保持可用，回复期间发送新消息不会等待上一轮结束：模型正在生成回复时会立即并入并一起回答，模型正在执行脚本、写文件或等待确认时会并行先回答新问题，原任务继续执行并在回答后自动接着完成（繁忙时输入框有文字会同时显示「发送」与「停止」按钮）。
@@ -125,7 +126,7 @@ luciole ~/Downloads
 
 ## 配置
 
-按 Ctrl+, 或从主菜单打开设置，改动立即生效。**设置 → AI** 用于配置 AI 助手（启用、服务商、API 基础地址、API 密钥、模型、确认策略与禁用命令）。手动配置可编辑 `~/.config/luciole/config.toml`。[配置指南](docs/user/configuration.md) 涵盖全部首选项。
+按 Ctrl+, 或从主菜单打开设置，改动立即生效。**设置 → AI** 用于配置 AI 助手（启用、多配置与模型、工具协议 prompt/native、上下文预算、连接测试、确认策略、bwrap 沙箱与禁用命令）。手动配置可编辑 `~/.config/luciole/config.toml` 的 `[ai]` 与 `[ai.safety]` 表。[配置指南](docs/user/configuration.md) 涵盖全部首选项。
 
 ## 参与贡献
 

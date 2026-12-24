@@ -22,7 +22,9 @@ struct luciole::CreationIdentity {
 };
 
 bool luciole::CreateReceipt::usesMount(const HistoryMount& mount) const {
-  return mount.contains(m_identity->parent.get()) || mount.contains(m_identity->item.get());
+  return mount.contains(m_identity->parent.get())
+      || mount.contains(m_identity->item.get())
+      || (m_replaced && (mount.contains(m_replaced->parent.get()) || mount.contains(m_replaced->item.get())));
 }
 
 namespace {
@@ -55,6 +57,23 @@ namespace {
     if (token.cancelled()) {
       luciole::throwFileError(FileErrorKind::Cancelled, i18n::tr("create.history.reversal-cancelled"));
     }
+  }
+  std::shared_ptr<const luciole::CreationIdentity>
+  captureProof(int parent, int item, const struct stat& stamp, bool removed) {
+    auto identity = std::make_unique<luciole::CreationIdentity>(
+        luciole::checkedFd(::fcntl(parent, F_DUPFD_CLOEXEC, 0)), luciole::checkedFd(::fcntl(item, F_DUPFD_CLOEXEC, 0)),
+        stamp, removed
+    );
+    std::shared_ptr<const luciole::CreationIdentity> proof(
+        identity.release(), [](const luciole::CreationIdentity* retired) {
+          ++pendingCreateCleanup;
+          luciole::detail::runInThread(
+              [owned = std::unique_ptr<const luciole::CreationIdentity>(retired)] mutable { owned.reset(); },
+              [] { --pendingCreateCleanup; }
+          );
+        }
+    );
+    return proof;
   }
   std::shared_ptr<const luciole::CreateReceipt>
   captureInverse(luciole::CreateKind kind, const luciole::Location& destination, int parent, int item, bool removed) {
@@ -243,9 +262,11 @@ namespace {
 bool luciole::CreateReceipt::cleanupPending() { return pendingCreateCleanup != 0; }
 
 luciole::CreateReceipt::CreateReceipt(
-    CreateKind kind, Location destination, std::shared_ptr<const CreationIdentity> identity
+    CreateKind kind, Location destination, std::shared_ptr<const CreationIdentity> identity,
+    std::shared_ptr<const CreationIdentity> replaced
 )
-    : m_kind(kind), m_destination(std::move(destination)), m_identity(std::move(identity)) {}
+    : m_kind(kind), m_destination(std::move(destination)), m_identity(std::move(identity)),
+      m_replaced(std::move(replaced)) {}
 
 std::shared_ptr<const luciole::CreateReceipt>
 luciole::CreateReceipt::capture(CreateKind kind, const Location& destination, int parent, int item, bool removed) {
@@ -277,9 +298,94 @@ luciole::CreateReceipt::capture(CreateKind kind, const Location& destination, in
   return std::make_shared<const CreateReceipt>(kind, destination, std::move(proof));
 }
 
+std::shared_ptr<const luciole::CreateReceipt> luciole::CreateReceipt::captureReplacement(
+    CreateKind kind, const Location& destination, int parent, int newItem, int oldItem
+) {
+  (void)currentParent(destination, parent);
+  const auto newStamp = statFd(newItem);
+  if (!sameFileRevision(newStamp, namedStamp(parent, *destination.basename()))) {
+    throwFileError(FileErrorKind::Changed, i18n::tr("create.history.changed-early"));
+  }
+  if (!S_ISREG(newStamp.st_mode)) {
+    throwFileError(FileErrorKind::Changed, i18n::tr("create.history.type-changed"));
+  }
+  struct stat oldStamp{};
+  if (::fstat(oldItem, &oldStamp) != 0) {
+    throwErrno(errno);
+  }
+  if (!S_ISREG(oldStamp.st_mode)) {
+    throwFileError(FileErrorKind::Changed, i18n::tr("create.history.type-changed"));
+  }
+  auto identity = std::make_unique<CreationIdentity>(
+      checkedFd(::fcntl(parent, F_DUPFD_CLOEXEC, 0)), checkedFd(::fcntl(newItem, F_DUPFD_CLOEXEC, 0)), newStamp, false
+  );
+  auto replaced = std::make_unique<CreationIdentity>(
+      checkedFd(::fcntl(parent, F_DUPFD_CLOEXEC, 0)), checkedFd(::fcntl(oldItem, F_DUPFD_CLOEXEC, 0)), oldStamp, true
+  );
+  std::shared_ptr<const CreationIdentity> proof(identity.release(), [](const CreationIdentity* retired) {
+    ++pendingCreateCleanup;
+    detail::runInThread(
+        [owned = std::unique_ptr<const CreationIdentity>(retired)] mutable { owned.reset(); },
+        [] { --pendingCreateCleanup; }
+    );
+  });
+  std::shared_ptr<const CreationIdentity> previous(replaced.release(), [](const CreationIdentity* retired) {
+    ++pendingCreateCleanup;
+    detail::runInThread(
+        [owned = std::unique_ptr<const CreationIdentity>(retired)] mutable { owned.reset(); },
+        [] { --pendingCreateCleanup; }
+    );
+  });
+  return std::make_shared<const CreateReceipt>(kind, destination, std::move(proof), std::move(previous));
+}
+
+luciole::CreateReplayResult luciole::CreateReceipt::reverseReplacement(const CancelToken& token) const {
+  const auto parent = currentParent(m_destination, m_identity->parent.get());
+  const auto name = *m_destination.basename();
+  requireRevision(m_identity->item.get(), m_identity->stamp);
+  if (!sameFileRevision(namedStamp(parent.get(), name), m_identity->stamp)) {
+    throwFileError(FileErrorKind::Changed, i18n::tr("create.history.item-replaced"));
+  }
+  checkCancelled(token);
+  struct stat hiddenStamp{};
+  if (::fstat(m_replaced->item.get(), &hiddenStamp) != 0) {
+    throwErrno(errno);
+  }
+  CreationStage stage(parent.get(), false);
+  stage.adopt(checkedFd(::openat(stage.fd(), "item", O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600)));
+  copyCreationData(m_replaced->item.get(), stage.item(), static_cast<std::uint64_t>(hiddenStamp.st_size), token);
+  if (::fchmod(stage.item(), hiddenStamp.st_mode & 07777) != 0) {
+    throwErrno(errno);
+  }
+  checkCancelled(token);
+  // The visible file is exchanged into the private stage; its pinned descriptor stays readable for Redo.
+  stage.exchange(name, parent.get(), m_identity->item.get());
+  if (::unlinkat(stage.fd(), "item", 0) != 0) {
+    throwErrno(errno);
+  }
+  auto visible = checkedFd(::openat(parent.get(), name.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
+  if (!sameIdentity(statFd(visible.get()), statFd(stage.item()))) {
+    throwFileError(FileErrorKind::Changed, i18n::tr("create.history.changed-reversing"));
+  }
+  auto error = cleanup(stage);
+  auto next = std::make_shared<const CreateReceipt>(
+      m_kind, m_destination, captureProof(parent.get(), visible.get(), statFd(visible.get()), false), m_identity
+  );
+  return {
+      .receipt = error ? nullptr : std::move(next),
+      .error = std::move(error),
+      .applied = true,
+      .removed = false,
+      .retireHistory = false
+  };
+}
+
 luciole::CreateReplayResult luciole::CreateReceipt::reverse(const CancelToken& token) const {
   if (!m_identity) {
     throwFileError(FileErrorKind::InvalidArgument, i18n::tr("create.history.invalid-entry"));
+  }
+  if (m_replaced) {
+    return reverseReplacement(token);
   }
   return m_identity->removed ? redo(m_kind, m_destination, *m_identity, token)
                              : undo(m_kind, m_destination, *m_identity, token);

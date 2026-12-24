@@ -8,6 +8,7 @@
 #include <optional>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 
 class Box;
@@ -28,7 +29,10 @@ public:
       std::function<void(const std::string&, const std::vector<luciole::ai::AiAttachment>&)> send,
       std::function<void()> stop, std::function<void()> confirmExecute, std::function<void()> cancelExecute,
       std::function<void()> close, std::function<void(const std::string&)> selectProfile = {},
-      std::function<bool()> pasteClipboard = {}, std::function<void(const std::string&)> addFilePath = {}
+      std::function<bool()> pasteClipboard = {}, std::function<void(const std::string&)> addFilePath = {},
+      std::function<void(const std::string&)> selectSession = {}, std::function<void()> newSession = {},
+      std::function<void()> exportSession = {}, std::function<void()> retryRequest = {},
+      std::function<void()> translate = {}, std::function<void()> deleteSession = {}
   );
   ~AiPanelDialog() override;
 
@@ -37,6 +41,7 @@ public:
   void addUserMessage(const std::string& text, const std::vector<luciole::ai::AiAttachment>& attachments = {}) override;
   void addAssistantMessage(const std::string& text) override;
   void addToolMessage(const std::string& text, bool error = false) override;
+  void addPlanMessage(const std::vector<std::string>& steps) override;
   void addScriptMessage(const luciole::ai::AiScriptResult& script, bool copied) override;
   void addExecutionMessage(const luciole::ai::ExecutionResult& result) override;
   void setStatus(luciole::ai::AiStatusLevel level) override;
@@ -47,6 +52,7 @@ public:
   Button* sendButton() const { return m_send; }
   Button* stopButton() const { return m_stop; }
   Button* attachButton() const { return m_attachButton; }
+  Button* translateButton() const { return m_translateButton; }
   Input* fileInput() const { return m_fileInput; }
   Select* profileSelect() const { return m_profileSelect; }
   bool copyNoticeVisible() const;
@@ -62,10 +68,32 @@ public:
   // Toggles/commits the inline file-path row opened by the paperclip button.
   void setAttachInputVisible(bool visible);
   void submitFilePath();
+  // Inline file picker for attachments, rooted at the panel's current working directory.
+  bool filePickerVisible() const;
+  void toggleFilePicker();
   void setInstruction(std::string_view text, bool selectAll = true);
   void setConfigurationEnabled(bool enabled);
   // Fills the header dropdown with the configured backend/model profiles and selects `activeName`.
   void setProfiles(const std::vector<luciole::ai::AiProfile>& profiles, const std::string& activeName);
+  // Fills the session dropdown with (id, title) pairs and selects `activeId`.
+  void setSessions(const std::vector<std::pair<std::string, std::string>>& sessions, const std::string& activeId);
+  // Removes every message bubble (used when switching sessions before replaying history).
+  void clearMessages();
+  // Streaming assistant bubble shown while a plain-text reply is being generated.
+  void beginStreaming();
+  void appendStreamDelta(std::string_view delta);
+  void endStreaming();
+  // Shows/hides the retry row under the message log.
+  void setRetryVisible(bool visible);
+  // Shows/hides the "continue" row when a turn reaches the step limit.
+  void setContinueHandler(std::function<void()> handler);
+  void setContinueVisible(bool visible);
+  bool continueVisible() const;
+  // Regenerate / edit actions shown after a completed turn.
+  void setTurnActions(std::function<void()> regenerate, std::function<void()> editLastUser);
+  void setTurnActionsVisible(bool visible);
+  // Token usage caption in the session row (empty hides it).
+  void setUsageText(std::string_view text);
   // Shows the inline confirmation row with `message` (keeps the previous text when empty).
   void setConfirmationVisible(bool visible, std::string_view message = {});
 
@@ -79,7 +107,12 @@ private:
   void startThinkingTimer();
   void stopThinkingTimer();
   void refreshAttachments();
+  void refreshUploadPreview();
+  void refreshFilePicker();
+  void pickFile(const std::string& path);
+  void setFilePickerVisible(bool visible);
   void buildComposer();
+  void buildTurnActions();
   // Plain Up/Down in the input recalls previously sent messages; returns true when consumed.
   bool handleHistoryKey(std::uint32_t sym);
   void applyHistoryText(std::string_view text);
@@ -94,6 +127,12 @@ private:
   std::function<void(const std::string&)> m_onSelectProfile;
   std::function<bool()> m_onPasteClipboard;
   std::function<void(const std::string&)> m_onAddFilePath;
+  std::function<void(const std::string&)> m_onSelectSession;
+  std::function<void()> m_onNewSession;
+  std::function<void()> m_onExportSession;
+  std::function<void()> m_onRetry;
+  std::function<void()> m_onTranslate;
+  std::function<void()> m_onDeleteSession;
   ScrollView* m_scroll = nullptr;
   Flex* m_messages = nullptr;
   Flex* m_confirmRow = nullptr;
@@ -101,6 +140,18 @@ private:
   Label* m_context = nullptr;
   Select* m_profileSelect = nullptr;
   std::vector<std::string> m_profileNames;
+  Select* m_sessionSelect = nullptr;
+  std::vector<std::string> m_sessionIds;
+  Label* m_usageLabel = nullptr;
+  Flex* m_retryRow = nullptr;
+  Flex* m_continueRow = nullptr;
+  Flex* m_turnActionsRow = nullptr;
+  std::function<void()> m_onContinue;
+  std::function<void()> m_onRegenerate;
+  std::function<void()> m_onEditLastUser;
+  Flex* m_streamRow = nullptr;
+  Label* m_streamLabel = nullptr;
+  std::string m_streamText;
   Label* m_copyNotice = nullptr;
   Box* m_statusDot = nullptr;
   Input* m_input = nullptr;
@@ -113,9 +164,17 @@ private:
   Label* m_thinkingLabel = nullptr;
   Label* m_thinkingElapsed = nullptr;
   Flex* m_attachmentsRow = nullptr;
+  Flex* m_uploadPreviewRow = nullptr;
+  Label* m_uploadPreview = nullptr;
   Flex* m_fileRow = nullptr;
   Input* m_fileInput = nullptr;
+  Flex* m_pickerRow = nullptr;
+  Label* m_pickerLabel = nullptr;
+  Flex* m_pickerList = nullptr;
+  std::string m_contextDirectory;
+  std::string m_pickerDirectory;
   Button* m_attachButton = nullptr;
+  Button* m_translateButton = nullptr;
   std::vector<luciole::ai::AiAttachment> m_pendingAttachments;
   std::vector<std::string> m_sentHistory;
   std::optional<std::size_t> m_historyIndex;

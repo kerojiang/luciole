@@ -2,6 +2,7 @@
 
 #include "render/scene/input_area.h"
 #include "ui/controls/label.h"
+#include "ui/palette.h"
 
 #include <functional>
 #include <memory>
@@ -19,6 +20,8 @@ public:
   void clearSelection();
   std::string_view selectedText() const;
   bool selectionKey(std::uint32_t sym, std::uint32_t modifiers);
+  // Overrides the selection highlight fill for containers whose background differs from the default.
+  void setSelectionFillRole(ColorRole role, float alpha = 0.35F);
   // When enabled, finishing a selection (pointer release or Ctrl+A) copies it to the clipboard.
   void setAutoCopyOnSelect(bool enabled) noexcept { m_autoCopyOnSelect = enabled; }
   // Invoked after a copy succeeded (auto copy, Ctrl+A or Ctrl+C).

@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
 namespace luciole::ai {
 
@@ -21,6 +22,8 @@ namespace luciole::ai {
     virtual void addUserMessage(const std::string& text, const std::vector<AiAttachment>& attachments = {}) = 0;
     virtual void addAssistantMessage(const std::string& text) = 0;
     virtual void addToolMessage(const std::string& text, bool error = false) = 0;
+    // Shown before a multi-step batch executes: the planned actions in order.
+    virtual void addPlanMessage(const std::vector<std::string>& steps) { (void)steps; }
     virtual void addScriptMessage(const AiScriptResult& script, bool copied) = 0;
     virtual void addExecutionMessage(const ExecutionResult& result) = 0;
     virtual void setStatus(AiStatusLevel level) = 0;

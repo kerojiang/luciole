@@ -434,7 +434,9 @@ void MenuController::openFileMenu(std::optional<luciole::EntryId> id, float x, f
             }
           }
         } else if (action == AiActions) {
+#if LUCIOLE_WITH_AI
           m_page.openAiPanel({});
+#endif
         } else if (const auto browserAction = luciole::ActionRegistry::fromMenuId(action)) {
           m_page.dispatchAction(*browserAction, request);
         }

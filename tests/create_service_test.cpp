@@ -825,6 +825,76 @@ namespace {
     );
   }
 
+  void replacementHistory(Pump& pump) {
+    using S = luciole::CreateStatus;
+    using E = luciole::FileErrorKind;
+    Fixture fixture;
+    const auto file = fixture.root / "notes.txt";
+    std::ofstream(file) << "old contents";
+    fs::permissions(file, fs::perms::owner_read | fs::perms::owner_write | fs::perms::group_read);
+    luciole::CreateService service;
+    const auto prepareReplace = [&](const std::string& bytes) {
+      TEST_CHECK(service.prepareText(location(fixture.root), bytes, true));
+      pump.until([&] { return !service.busy(); });
+      TEST_CHECK(service.canCreate());
+    };
+
+    prepareReplace("new contents");
+    pump.create(service, "notes.txt");
+    TEST_CHECK(service.snapshot().status == S::Succeeded);
+    TEST_CHECK(contents(file) == "new contents");
+    TEST_CHECK(service.snapshot().receipt);
+    struct stat info{};
+    TEST_CHECK(::stat(file.c_str(), &info) == 0 && (info.st_mode & 0777) == 0640);
+
+    // Undo restores the previous content and Redo reapplies the replacement, repeatedly.
+    for (int cycle = 0; cycle < 2; ++cycle) {
+      pump.replay(service);
+      TEST_CHECK(service.snapshot().status == S::Succeeded);
+      TEST_CHECK(contents(file) == "old contents");
+      TEST_CHECK(service.snapshot().receipt);
+      pump.replay(service);
+      TEST_CHECK(service.snapshot().status == S::Succeeded);
+      TEST_CHECK(contents(file) == "new contents");
+      TEST_CHECK(service.snapshot().receipt);
+    }
+
+    // Only regular files can be replaced.
+    fs::create_directory(fixture.root / "folder");
+    prepareReplace("x");
+    pump.create(service, "folder");
+    TEST_CHECK(service.snapshot().status == S::Error);
+    TEST_CHECK(service.snapshot().error && service.snapshot().error->kind == E::InvalidArgument);
+    TEST_CHECK(fs::is_directory(fixture.root / "folder"));
+
+    fs::create_symlink("notes.txt", fixture.root / "link");
+    prepareReplace("x");
+    pump.create(service, "link");
+    TEST_CHECK(service.snapshot().status == S::Error);
+    TEST_CHECK(service.snapshot().error && service.snapshot().error->kind == E::InvalidArgument);
+    TEST_CHECK(fs::is_symlink(fixture.root / "link"));
+    TEST_CHECK(contents(file) == "new contents");
+
+    prepareReplace("x");
+    pump.create(service, "fresh.txt");
+    TEST_CHECK(service.snapshot().status == S::Error);
+    TEST_CHECK(!fs::exists(fixture.root / "fresh.txt"));
+
+    // An external edit after replacement invalidates Undo instead of clobbering the newer content.
+    prepareReplace("third");
+    pump.create(service, "notes.txt");
+    TEST_CHECK(service.snapshot().status == S::Succeeded);
+    TEST_CHECK(contents(file) == "third");
+    std::ofstream(file, std::ios::trunc) << "edited by user";
+    const auto receipt = service.snapshot().receipt;
+    TEST_CHECK(receipt);
+    TEST_CHECK(service.replay(receipt));
+    pump.until([&] { return !service.busy(); });
+    TEST_CHECK(service.snapshot().status == S::Error);
+    TEST_CHECK(service.snapshot().error && service.snapshot().error->kind == E::Changed);
+    TEST_CHECK(contents(file) == "edited by user");
+  }
+
   void restrictiveHistoryMask(Pump& pump) {
     for (const auto kind : {luciole::CreateKind::Folder, luciole::CreateKind::EmptyFile}) {
       Fixture fixture;
@@ -965,6 +1035,7 @@ int main() {
     linkHistory(pump);
     cancelledReplay(pump);
     undoSourceRace(pump);
+    replacementHistory(pump);
     restrictiveHistoryMask(pump);
     std::println("create-service tests passed");
     return 0;

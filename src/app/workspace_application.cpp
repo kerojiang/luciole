@@ -130,6 +130,12 @@ WorkspaceApplication::WorkspaceApplication(
             pins = folders;
           }
         }
+        for (const auto& [id, page] : m_pages) {
+          (void)id;
+          if (page->popupOwns(surface)) {
+            return page->aiPanelDropTarget(x, y);
+          }
+        }
         for (const auto& [windowId, host] : m_hosts) {
           if (host->closed || host->surface.wlSurface() != surface) {
             continue;

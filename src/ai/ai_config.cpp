@@ -12,6 +12,7 @@
 #include <optional>
 #include <sstream>
 #include <string>
+#include <sys/stat.h>
 #include <utility>
 #include <vector>
 
@@ -74,6 +75,36 @@ namespace luciole::ai {
       }
     }
 
+    void readStringArray(const toml::table& table, std::string_view key, std::vector<std::string>& target) {
+      if (const auto* node = table.get(key)) {
+        if (const auto* array = node->as_array()) {
+          std::vector<std::string> values;
+          for (const auto& item : *array) {
+            if (const auto value = item.value<std::string>()) {
+              values.push_back(*value);
+            }
+          }
+          target = std::move(values);
+        }
+      }
+    }
+
+    void readInt(const toml::table& table, std::string_view key, int& target) {
+      if (const auto* node = table.get(key)) {
+        if (const auto value = node->value<std::int64_t>()) {
+          target = static_cast<int>(*value);
+        }
+      }
+    }
+
+    void readDouble(const toml::table& table, std::string_view key, double& target) {
+      if (const auto* node = table.get(key)) {
+        if (const auto value = node->value<double>()) {
+          target = *value;
+        }
+      }
+    }
+
     std::string uniqueProfileName(std::string base, const std::vector<AiProfile>& profiles) {
       if (base.empty()) {
         base = "profile";
@@ -99,6 +130,12 @@ namespace luciole::ai {
       readString(table, "base_url", profile.baseUrl);
       readString(table, "api_key", profile.apiKey);
       readString(table, "model", profile.model);
+      readDouble(table, "temperature", profile.temperature);
+      readInt(table, "max_tokens", profile.maxTokens);
+      readString(table, "system_prompt", profile.systemPrompt);
+      readString(table, "headers", profile.headers);
+      profile.temperature = std::clamp(profile.temperature, 0.0, 2.0);
+      profile.maxTokens = std::clamp(profile.maxTokens, 0, 200000);
     }
 
   } // namespace
@@ -226,6 +263,10 @@ namespace luciole::ai {
         .baseUrl = baseUrl,
         .apiKey = apiKey,
         .model = model,
+        .temperature = temperature,
+        .maxTokens = maxTokens,
+        .systemPrompt = systemPrompt,
+        .headers = headers,
     }};
   }
 
@@ -236,6 +277,10 @@ namespace luciole::ai {
         .baseUrl = baseUrl,
         .apiKey = apiKey,
         .model = model,
+        .temperature = temperature,
+        .maxTokens = maxTokens,
+        .systemPrompt = systemPrompt,
+        .headers = headers,
     };
   }
 
@@ -264,6 +309,10 @@ namespace luciole::ai {
     baseUrl = it->baseUrl;
     apiKey = it->apiKey;
     model = it->model;
+    temperature = it->temperature;
+    maxTokens = it->maxTokens;
+    systemPrompt = it->systemPrompt;
+    headers = it->headers;
     return true;
   }
 
@@ -280,6 +329,10 @@ namespace luciole::ai {
     it->baseUrl = baseUrl;
     it->apiKey = apiKey;
     it->model = model;
+    it->temperature = temperature;
+    it->maxTokens = maxTokens;
+    it->systemPrompt = systemPrompt;
+    it->headers = headers;
   }
 
   void AiConfig::ensureProfiles() {
@@ -293,6 +346,10 @@ namespace luciole::ai {
             .baseUrl = baseUrl,
             .apiKey = apiKey,
             .model = model,
+            .temperature = temperature,
+            .maxTokens = maxTokens,
+            .systemPrompt = systemPrompt,
+            .headers = headers,
         }
     );
     activeProfile = "profile";
@@ -318,6 +375,10 @@ namespace luciole::ai {
         profile.baseUrl = base.baseUrl;
         profile.apiKey = base.apiKey;
         profile.model = base.model;
+        profile.temperature = base.temperature;
+        profile.maxTokens = base.maxTokens;
+        profile.systemPrompt = base.systemPrompt;
+        profile.headers = base.headers;
         break;
       }
     }
@@ -369,6 +430,33 @@ namespace luciole::ai {
     readString(*table, "base_url", config.baseUrl);
     readString(*table, "api_key", config.apiKey);
     readString(*table, "model", config.model);
+    readString(*table, "tool_mode", config.toolMode);
+    if (config.toolMode != "native") {
+      config.toolMode = "prompt";
+    }
+    readInt(*table, "context_budget", config.contextBudgetTokens);
+    config.contextBudgetTokens = std::clamp(config.contextBudgetTokens, 2000, 200000);
+    readDouble(*table, "temperature", config.temperature);
+    readInt(*table, "max_tokens", config.maxTokens);
+    readString(*table, "system_prompt", config.systemPrompt);
+    readString(*table, "headers", config.headers);
+    config.temperature = std::clamp(config.temperature, 0.0, 2.0);
+    config.maxTokens = std::clamp(config.maxTokens, 0, 200000);
+    readStringArray(*table, "knowledge_dirs", config.knowledgeDirs);
+    readString(*table, "web_search_provider", config.webSearchProvider);
+    if (config.webSearchProvider != "auto"
+        && config.webSearchProvider != "bing"
+        && config.webSearchProvider != "duckduckgo"
+        && config.webSearchProvider != "off") {
+      config.webSearchProvider = "auto";
+    }
+    if (const auto* safetyNode = table->get("safety")) {
+      if (const auto* safety = safetyNode->as_table()) {
+        readBool(*safety, "require_confirmation", config.safety.requireConfirmation);
+        readBool(*safety, "sandbox", config.safety.sandbox);
+        readStringArray(*safety, "blocked_commands", config.safety.blockedCommands);
+      }
+    }
 
     // Older versions named the first profile "default"; normalize it to the "profile" family so every
     // profile is named uniformly. Tracks old->new names to keep `active` pointing at the same entry.
@@ -574,6 +662,18 @@ namespace luciole::ai {
         ai.insert_or_assign("api_key", config.apiKey);
       }
       ai.insert_or_assign("model", config.model);
+      if (config.temperature > 0.0) {
+        ai.insert_or_assign("temperature", config.temperature);
+      }
+      if (config.maxTokens > 0) {
+        ai.insert_or_assign("max_tokens", config.maxTokens);
+      }
+      if (!config.systemPrompt.empty()) {
+        ai.insert_or_assign("system_prompt", config.systemPrompt);
+      }
+      if (!config.headers.empty()) {
+        ai.insert_or_assign("headers", config.headers);
+      }
     } else {
       ai.insert_or_assign("active", config.activeProfileName());
       toml::array profiles;
@@ -586,10 +686,42 @@ namespace luciole::ai {
           entry.insert_or_assign("api_key", profile.apiKey);
         }
         entry.insert_or_assign("model", profile.model);
+        if (profile.temperature > 0.0) {
+          entry.insert_or_assign("temperature", profile.temperature);
+        }
+        if (profile.maxTokens > 0) {
+          entry.insert_or_assign("max_tokens", profile.maxTokens);
+        }
+        if (!profile.systemPrompt.empty()) {
+          entry.insert_or_assign("system_prompt", profile.systemPrompt);
+        }
+        if (!profile.headers.empty()) {
+          entry.insert_or_assign("headers", profile.headers);
+        }
         profiles.push_back(std::move(entry));
       }
       ai.insert_or_assign("profiles", std::move(profiles));
     }
+    ai.insert_or_assign("tool_mode", config.toolMode == "native" ? "native" : "prompt");
+    ai.insert_or_assign("context_budget", std::clamp(config.contextBudgetTokens, 2000, 200000));
+    ai.insert_or_assign("web_search_provider", config.webSearchProvider);
+    if (!config.knowledgeDirs.empty()) {
+      toml::array dirs;
+      for (const auto& dir : config.knowledgeDirs) {
+        dirs.push_back(dir);
+      }
+      ai.insert_or_assign("knowledge_dirs", std::move(dirs));
+    }
+
+    toml::table safety;
+    safety.insert_or_assign("require_confirmation", config.safety.requireConfirmation);
+    safety.insert_or_assign("sandbox", config.safety.sandbox);
+    toml::array blocked;
+    for (const auto& command : config.safety.blockedCommands) {
+      blocked.push_back(command);
+    }
+    safety.insert_or_assign("blocked_commands", std::move(blocked));
+    ai.insert_or_assign("safety", std::move(safety));
 
     toml::table root;
     root.insert_or_assign("ai", std::move(ai));
@@ -668,6 +800,8 @@ namespace luciole::ai {
     if (result.state == luciole::AtomicWriteState::NotCommitted) {
       return std::unexpected(result.error.empty() ? "could not write config.toml" : result.error);
     }
+    // config.toml stores api_key in plaintext; restrict it to the owning user after every save.
+    ::chmod(configFile.c_str(), 0600);
     return {};
   }
 

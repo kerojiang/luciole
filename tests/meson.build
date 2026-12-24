@@ -114,13 +114,16 @@ test_table = [
   {'name': 'ai-attachments', 'deps': [ai_dep], 'env': gio_env},
   {'name': 'ai-config', 'deps': [ai_dep], 'env': gio_env},
   {'name': 'ai-chat', 'deps': [ai_dep]},
+  {'name': 'ai-knowledge', 'deps': [ai_dep], 'env': gio_env},
   {'name': 'ai-panel-dialog', 'deps': [ui_dep], 'env': gio_env},
   {'name': 'ai-settings-dialog', 'deps': [ui_dep], 'env': gio_env},
   {'name': 'ai-markdown', 'deps': [ui_dep]},
   {'name': 'ai-prompt', 'deps': [ai_dep]},
   {'name': 'ai-client', 'deps': [ai_dep]},
+  {'name': 'ai-context', 'deps': [ai_dep]},
   {'name': 'ai-executor', 'deps': [ai_dep], 'env': gio_env},
   {'name': 'ai-safety-checker', 'deps': [ai_dep]},
+  {'name': 'ai-session', 'deps': [ai_dep], 'env': gio_env},
   {'name': 'archive-volume', 'deps': [operations_dep]},
   {'name': 'smb-share', 'deps': [platform_dep]},
   {'name': 'smb-shares', 'deps': [fs_dep], 'env': gio_env},
@@ -130,6 +133,12 @@ test_table = [
 foreach entry : test_table
   name = entry['name']
   if not ai_enabled and name.startswith('ai-')
+    continue
+  endif
+  if not network_discovery_enabled and (name == 'ws-discovery' or name == 'network-probe')
+    continue
+  endif
+  if not thumbnail_metadata_enabled and name == 'preview-metadata'
     continue
   endif
   local_gio = 'GIO_USE_VFS=local' in entry.get('env', [])

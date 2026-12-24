@@ -6,10 +6,13 @@
 #include <cctype>
 #include <cstdlib>
 #include <filesystem>
+#include <fnmatch.h>
 #include <fstream>
 #include <glib.h>
+#include <limits>
 #include <nlohmann/json.hpp>
 #include <optional>
+#include <regex>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -44,11 +47,53 @@ namespace luciole::ai {
       return value;
     }
 
+    std::optional<bool> jsonBool(const Json& object, std::initializer_list<const char*> keys) {
+      for (const char* key : keys) {
+        const auto found = object.find(key);
+        if (found == object.end()) {
+          continue;
+        }
+        if (found->is_boolean()) {
+          return found->get<bool>();
+        }
+        if (found->is_string()) {
+          const std::string value = lower(found->get<std::string>());
+          if (value == "true" || value == "1" || value == "yes") {
+            return true;
+          }
+          if (value == "false" || value == "0" || value == "no") {
+            return false;
+          }
+        }
+      }
+      return std::nullopt;
+    }
+
     std::optional<std::string> jsonString(const Json& object, std::initializer_list<const char*> keys) {
       for (const char* key : keys) {
         const auto found = object.find(key);
         if (found != object.end() && found->is_string()) {
           return found->get<std::string>();
+        }
+      }
+      return std::nullopt;
+    }
+
+    std::optional<long> jsonInt(const Json& object, std::initializer_list<const char*> keys) {
+      for (const char* key : keys) {
+        const auto found = object.find(key);
+        if (found == object.end()) {
+          continue;
+        }
+        if (found->is_number_integer()) {
+          return found->get<long>();
+        }
+        if (found->is_string()) {
+          try {
+            return std::stol(found->get<std::string>());
+          } catch (const std::exception&) {
+            return std::nullopt;
+          }
         }
       }
       return std::nullopt;
@@ -276,6 +321,12 @@ namespace luciole::ai {
         }
         action.kind = AiActionKind::ReadFile;
         action.path = std::string(trimView(*path));
+        if (const auto offset = jsonInt(object, {"offset", "start_line", "from_line"})) {
+          action.offset = static_cast<int>(std::max(0L, *offset));
+        }
+        if (const auto limit = jsonInt(object, {"limit", "lines", "line_count"})) {
+          action.limit = static_cast<int>(std::max(0L, *limit));
+        }
         return action;
       }
       if (kind == "read_image" || kind == "view_image" || kind == "open_image" || kind == "image") {
@@ -301,6 +352,99 @@ namespace luciole::ai {
         action.content = *content;
         return action;
       }
+      if (kind == "edit_file" || kind == "edit" || kind == "update_file" || kind == "replace_file") {
+        const auto path = jsonString(object, {"path", "file", "filename"});
+        if (!path || trimView(*path).empty()) {
+          return std::unexpected(i18n::tr("ai.error.missing-path"));
+        }
+        const auto content = jsonString(object, {"content", "text", "file_content"});
+        if (!content) {
+          return std::unexpected(i18n::tr("ai.error.missing-content"));
+        }
+        action.kind = AiActionKind::EditFile;
+        action.path = std::string(trimView(*path));
+        action.content = *content;
+        return action;
+      }
+      if (kind == "move"
+          || kind == "move_file"
+          || kind == "move_path"
+          || kind == "mv"
+          || kind == "copy"
+          || kind == "copy_file"
+          || kind == "copy_path"
+          || kind == "cp") {
+        const auto path = jsonString(object, {"path", "file", "source", "from", "filename"});
+        if (!path || trimView(*path).empty()) {
+          return std::unexpected(i18n::tr("ai.error.missing-path"));
+        }
+        const auto destination = jsonString(object, {"destination", "to", "target", "dest", "directory"});
+        if (!destination || trimView(*destination).empty()) {
+          return std::unexpected(i18n::tr("ai.error.missing-destination"));
+        }
+        action.kind = (kind == "move" || kind == "move_file" || kind == "move_path" || kind == "mv")
+            ? AiActionKind::MovePath
+            : AiActionKind::CopyPath;
+        action.path = std::string(trimView(*path));
+        action.destination = std::string(trimView(*destination));
+        return action;
+      }
+      if (kind == "rename" || kind == "rename_file" || kind == "rename_path") {
+        const auto path = jsonString(object, {"path", "file", "filename"});
+        if (!path || trimView(*path).empty()) {
+          return std::unexpected(i18n::tr("ai.error.missing-path"));
+        }
+        const auto destination = jsonString(object, {"name", "new_name", "destination", "to"});
+        if (!destination || trimView(*destination).empty()) {
+          return std::unexpected(i18n::tr("ai.error.missing-destination"));
+        }
+        action.kind = AiActionKind::RenamePath;
+        action.path = std::string(trimView(*path));
+        action.destination = std::string(trimView(*destination));
+        return action;
+      }
+      if (kind == "mkdir" || kind == "make_directory" || kind == "create_directory") {
+        const auto path = jsonString(object, {"path", "directory", "folder"});
+        if (!path || trimView(*path).empty()) {
+          return std::unexpected(i18n::tr("ai.error.missing-path"));
+        }
+        action.kind = AiActionKind::MakeDirectory;
+        action.path = std::string(trimView(*path));
+        return action;
+      }
+      if (kind == "search_files" || kind == "search" || kind == "find_files" || kind == "grep") {
+        auto path = jsonString(object, {"path", "directory", "folder"});
+        if (!path || trimView(*path).empty()) {
+          path = ".";
+        }
+        const auto pattern = jsonString(object, {"pattern", "glob", "name", "filename"});
+        const auto query = jsonString(object, {"query", "content", "text", "contains"});
+        const std::string patternText = pattern ? std::string(trimView(*pattern)) : std::string();
+        const std::string queryText = query ? std::string(trimView(*query)) : std::string();
+        if (patternText.empty() && queryText.empty()) {
+          return std::unexpected(i18n::tr("ai.error.missing-search"));
+        }
+        action.kind = AiActionKind::SearchFiles;
+        action.path = std::string(trimView(*path));
+        action.pattern = patternText;
+        action.query = queryText;
+        action.regex = kind == "grep" || jsonBool(object, {"regex", "regular_expression"}).value_or(false);
+        if (const auto limit = jsonInt(object, {"limit", "max_results", "maxResults"})) {
+          action.limit = static_cast<int>(std::clamp(*limit, 1L, 200L));
+        } else {
+          action.limit = 50;
+        }
+        return action;
+      }
+      if (kind == "web_search" || kind == "search_web") {
+        const auto query = jsonString(object, {"query", "q", "keywords"});
+        if (!query || trimView(*query).empty()) {
+          return std::unexpected(i18n::tr("ai.error.missing-search"));
+        }
+        action.kind = AiActionKind::WebSearch;
+        action.query = std::string(trimView(*query));
+        return action;
+      }
       if (kind == "list_directory" || kind == "list_dir" || kind == "ls") {
         auto path = jsonString(object, {"path", "directory", "folder"});
         if (!path || trimView(*path).empty()) {
@@ -308,6 +452,14 @@ namespace luciole::ai {
         }
         action.kind = AiActionKind::ListDirectory;
         action.path = std::string(trimView(*path));
+        if (const auto offset = jsonInt(object, {"offset", "start", "from"})) {
+          action.offset = static_cast<int>(std::clamp(*offset, 0L, 100000L));
+        }
+        if (const auto limit = jsonInt(object, {"limit", "count", "max_entries"})) {
+          action.limit = static_cast<int>(std::clamp(*limit, 1L, 200L));
+        } else {
+          action.limit = 200;
+        }
         return action;
       }
       if (kind == "delete_file" || kind == "delete" || kind == "remove" || kind == "rm") {
@@ -493,7 +645,7 @@ namespace luciole::ai {
     return canonical.generic_string();
   }
 
-  AiFileResult readAiFile(const std::string& path, std::size_t maxBytes) {
+  AiFileResult readAiFile(const std::string& path, std::size_t maxBytes, int offsetLine, int limitLines) {
     std::error_code ec;
     const std::filesystem::path target(path);
     if (!std::filesystem::exists(target, ec)) {
@@ -505,6 +657,47 @@ namespace luciole::ai {
     const auto size = std::filesystem::file_size(target, ec);
     if (ec) {
       return {.ok = false, .text = i18n::tr("ai.tool.error-io")};
+    }
+    if (offsetLine > 0 || limitLines > 0) {
+      std::ifstream in(target, std::ios::binary);
+      if (!in) {
+        return {.ok = false, .text = i18n::tr("ai.tool.error-io")};
+      }
+      const int first = std::max(1, offsetLine);
+      const int last = limitLines > 0 ? first + limitLines - 1 : std::numeric_limits<int>::max();
+      std::string line;
+      std::string content;
+      int lineNumber = 0;
+      bool truncated = false;
+      while (std::getline(in, line)) {
+        ++lineNumber;
+        if (lineNumber < first) {
+          continue;
+        }
+        if (lineNumber > last) {
+          break;
+        }
+        if (line.contains('\0')) {
+          return {.ok = false, .text = i18n::tr("ai.tool.error-binary")};
+        }
+        const std::string entry = std::to_string(lineNumber) + "\t" + line + "\n";
+        if (content.size() + entry.size() > maxBytes) {
+          truncated = true;
+          break;
+        }
+        content += entry;
+      }
+      if (content.empty() && lineNumber < first) {
+        return {.ok = false, .text = i18n::tr("ai.tool.error-range", "offset", static_cast<long>(first))};
+      }
+      if (!g_utf8_validate(content.data(), static_cast<gssize>(content.size()), nullptr)) {
+        return {.ok = false, .text = i18n::tr("ai.tool.error-encoding")};
+      }
+      if (truncated) {
+        content += i18n::tr("ai.tool.range-truncated", "bytes", static_cast<long>(maxBytes));
+        content += '\n';
+      }
+      return {.ok = true, .text = std::move(content)};
     }
     std::ifstream in(target, std::ios::binary);
     if (!in) {
@@ -538,7 +731,7 @@ namespace luciole::ai {
     return {.ok = true, .text = std::move(content)};
   }
 
-  AiFileResult listAiDirectory(const std::string& path, std::size_t maxEntries) {
+  AiFileResult listAiDirectory(const std::string& path, std::size_t maxEntries, std::size_t offset) {
     std::error_code ec;
     const std::filesystem::path target(path);
     if (!std::filesystem::exists(target, ec)) {
@@ -561,18 +754,149 @@ namespace luciole::ai {
       return {.ok = false, .text = i18n::tr("ai.tool.error-io")};
     }
     std::ranges::sort(names);
+    const std::size_t end = std::min(names.size(), offset + maxEntries);
     std::string text;
-    for (std::size_t i = 0; i < names.size() && i < maxEntries; ++i) {
+    for (std::size_t i = offset; i < end; ++i) {
       if (!text.empty()) {
         text += '\n';
       }
       text += names[i];
     }
-    if (names.size() > maxEntries) {
+    if (end < names.size()) {
       if (!text.empty()) {
         text += '\n';
       }
-      text += "…";
+      text += i18n::tr(
+          "ai.tool.list-truncated", "shown", static_cast<long>(end - offset), "total", static_cast<long>(names.size()),
+          "offset", static_cast<long>(end)
+      );
+    } else if (offset > 0 && text.empty()) {
+      text = i18n::tr("ai.tool.list-empty-range", "total", static_cast<long>(names.size()));
+    }
+    return {.ok = true, .text = std::move(text)};
+  }
+
+  AiFileResult searchAiFiles(
+      const std::string& directory, std::string_view pattern, std::string_view query, std::size_t maxResults, bool regex
+  ) {
+    std::error_code ec;
+    const std::filesystem::path root(directory);
+    if (!std::filesystem::exists(root, ec)) {
+      return {.ok = false, .text = i18n::tr("ai.tool.error-missing")};
+    }
+    if (!std::filesystem::is_directory(root, ec)) {
+      return {.ok = false, .text = i18n::tr("ai.tool.error-not-directory")};
+    }
+    const std::string patternText(trimView(pattern));
+    const std::string queryText(trimView(query));
+    const std::string queryLower = lower(queryText);
+    std::optional<std::regex> regexPattern;
+    if (regex && !queryText.empty()) {
+      try {
+        regexPattern.emplace(queryText, std::regex::ECMAScript | std::regex::icase);
+      } catch (const std::regex_error&) {
+        return {.ok = false, .text = i18n::tr("ai.tool.error-regex", "query", queryText)};
+      }
+    }
+    std::vector<std::string> results;
+    bool truncated = false;
+    std::size_t visited = 0;
+    constexpr std::size_t kMaxVisited = 50000;
+    std::filesystem::recursive_directory_iterator it(
+        root, std::filesystem::directory_options::skip_permission_denied, ec
+    );
+    const std::filesystem::recursive_directory_iterator end;
+    for (; !ec && it != end; it.increment(ec)) {
+      if (++visited > kMaxVisited) {
+        truncated = true;
+        break;
+      }
+      const auto& entryPath = it->path();
+      std::error_code entryEc;
+      if (it->is_directory(entryEc)) {
+        if (entryPath.filename() == ".git") {
+          it.disable_recursion_pending();
+        }
+        continue;
+      }
+      if (!it->is_regular_file(entryEc)) {
+        continue;
+      }
+      if (!patternText.empty() && ::fnmatch(patternText.c_str(), entryPath.filename().c_str(), 0) != 0) {
+        continue;
+      }
+      const auto relative = std::filesystem::relative(entryPath, root, entryEc);
+      if (entryEc) {
+        continue;
+      }
+      const std::string relativeText = sanitizedUtf8(relative.generic_string());
+      if (queryLower.empty()) {
+        results.push_back(relativeText);
+        if (results.size() >= maxResults) {
+          truncated = true;
+          break;
+        }
+        continue;
+      }
+      const auto size = it->file_size(entryEc);
+      if (entryEc || size > 1024 * 1024) {
+        continue;
+      }
+      std::ifstream in(entryPath, std::ios::binary);
+      if (!in) {
+        continue;
+      }
+      std::string line;
+      int lineNumber = 0;
+      while (std::getline(in, line)) {
+        ++lineNumber;
+        if (line.contains('\0')) {
+          break;
+        }
+        if (!g_utf8_validate(line.data(), static_cast<gssize>(line.size()), nullptr)) {
+          break;
+        }
+        const bool matched = regexPattern ? std::regex_search(line, *regexPattern) : lower(line).contains(queryLower);
+        if (!matched) {
+          continue;
+        }
+        std::string snippet = sanitizedUtf8(line);
+        if (snippet.size() > 200) {
+          snippet.resize(200);
+          snippet = sanitizedUtf8(snippet);
+          snippet += "…";
+        }
+        std::string entry = relativeText;
+        entry += ':';
+        entry += std::to_string(lineNumber);
+        entry += ": ";
+        entry += snippet;
+        results.push_back(std::move(entry));
+        if (results.size() >= maxResults) {
+          truncated = true;
+          break;
+        }
+      }
+      if (truncated) {
+        break;
+      }
+    }
+    if (ec) {
+      return {.ok = false, .text = i18n::tr("ai.tool.error-io")};
+    }
+    std::ranges::sort(results);
+    std::string text;
+    for (const auto& result : results) {
+      if (!text.empty()) {
+        text += '\n';
+      }
+      text += result;
+    }
+    if (truncated) {
+      if (!text.empty()) {
+        text += '\n';
+      }
+      text += i18n::tr("ai.tool.search-truncated", "limit", static_cast<long>(maxResults));
     }
     return {.ok = true, .text = std::move(text)};
   }

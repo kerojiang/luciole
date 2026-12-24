@@ -1,4 +1,5 @@
 #include "ai/ai_chat.h"
+#include "i18n/i18n.h"
 #include "test_check.h"
 
 #include <filesystem>
@@ -135,6 +136,186 @@ namespace {
 
     const auto empty = parseAiActions("   ");
     TEST_CHECK(!empty.has_value());
+  }
+
+  void testExtendedActions() {
+    const auto edit = parseAiActions(R"J({"type":"edit_file","path":"notes.txt","content":"new body"})J");
+    TEST_CHECK(edit.has_value() && edit->size() == 1);
+    TEST_CHECK((*edit)[0].kind == AiActionKind::EditFile);
+    TEST_CHECK((*edit)[0].path == "notes.txt");
+    TEST_CHECK((*edit)[0].content == "new body");
+
+    const auto move = parseAiActions(R"J({"type":"move","path":"a.txt","destination":"sub"})J");
+    TEST_CHECK(move.has_value() && move->size() == 1);
+    TEST_CHECK((*move)[0].kind == AiActionKind::MovePath);
+    TEST_CHECK((*move)[0].path == "a.txt");
+    TEST_CHECK((*move)[0].destination == "sub");
+
+    const auto copy = parseAiActions(R"J({"type":"copy","source":"dir","to":"backup"})J");
+    TEST_CHECK(copy.has_value() && copy->size() == 1);
+    TEST_CHECK((*copy)[0].kind == AiActionKind::CopyPath);
+    TEST_CHECK((*copy)[0].path == "dir");
+    TEST_CHECK((*copy)[0].destination == "backup");
+
+    const auto rename = parseAiActions(R"J({"type":"rename","path":"old.txt","name":"new.txt"})J");
+    TEST_CHECK(rename.has_value() && rename->size() == 1);
+    TEST_CHECK((*rename)[0].kind == AiActionKind::RenamePath);
+    TEST_CHECK((*rename)[0].path == "old.txt");
+    TEST_CHECK((*rename)[0].destination == "new.txt");
+
+    const auto mkdir = parseAiActions(R"J({"type":"mkdir","path":"a/b/c"})J");
+    TEST_CHECK(mkdir.has_value() && mkdir->size() == 1);
+    TEST_CHECK((*mkdir)[0].kind == AiActionKind::MakeDirectory);
+    TEST_CHECK((*mkdir)[0].path == "a/b/c");
+
+    const auto searchPattern = parseAiActions(R"J({"type":"search_files","pattern":"*.txt"})J");
+    TEST_CHECK(searchPattern.has_value() && searchPattern->size() == 1);
+    TEST_CHECK((*searchPattern)[0].kind == AiActionKind::SearchFiles);
+    TEST_CHECK((*searchPattern)[0].path == ".");
+    TEST_CHECK((*searchPattern)[0].pattern == "*.txt");
+    TEST_CHECK((*searchPattern)[0].query.empty());
+    TEST_CHECK((*searchPattern)[0].limit == 50);
+
+    const auto searchQuery = parseAiActions(R"J({"type":"search_files","query":"needle","path":"src","limit":999})J");
+    TEST_CHECK(searchQuery.has_value() && searchQuery->size() == 1);
+    TEST_CHECK((*searchQuery)[0].path == "src");
+    TEST_CHECK((*searchQuery)[0].pattern.empty());
+    TEST_CHECK((*searchQuery)[0].query == "needle");
+    TEST_CHECK((*searchQuery)[0].limit == 200);
+
+    const auto searchBoth =
+        parseAiActions(R"J({"type":"search_files","path":"src","pattern":"*.cpp","query":"needle","limit":5})J");
+    TEST_CHECK(searchBoth.has_value() && searchBoth->size() == 1);
+    TEST_CHECK((*searchBoth)[0].pattern == "*.cpp");
+    TEST_CHECK((*searchBoth)[0].query == "needle");
+    TEST_CHECK((*searchBoth)[0].limit == 5);
+
+    const auto searchLowLimit = parseAiActions(R"J({"type":"search_files","pattern":"*","limit":0})J");
+    TEST_CHECK(searchLowLimit.has_value() && (*searchLowLimit)[0].limit == 1);
+
+    const auto searchMissing = parseAiActions(R"J({"type":"search_files","path":"src"})J");
+    TEST_CHECK(!searchMissing.has_value());
+
+    const auto moveMissingDestination = parseAiActions(R"J({"type":"move","path":"a.txt"})J");
+    TEST_CHECK(!moveMissingDestination.has_value());
+
+    const auto renameMissingName = parseAiActions(R"J({"type":"rename","path":"a.txt"})J");
+    TEST_CHECK(!renameMissingName.has_value());
+
+    const auto editMissingContent = parseAiActions(R"J({"type":"edit_file","path":"a.txt"})J");
+    TEST_CHECK(!editMissingContent.has_value());
+
+    const auto mkdirBlank = parseAiActions(R"J({"type":"mkdir","path":"  "})J");
+    TEST_CHECK(!mkdirBlank.has_value());
+
+    const auto readPage = parseAiActions(R"J({"type":"read_file","path":"long.txt","offset":2,"limit":10})J");
+    TEST_CHECK(readPage.has_value() && readPage->size() == 1);
+    TEST_CHECK((*readPage)[0].offset == 2);
+    TEST_CHECK((*readPage)[0].limit == 10);
+
+    const auto grepAction = parseAiActions(R"J({"type":"grep","query":"^error","limit":10})J");
+    TEST_CHECK(grepAction.has_value() && grepAction->size() == 1);
+    TEST_CHECK((*grepAction)[0].kind == AiActionKind::SearchFiles);
+    TEST_CHECK((*grepAction)[0].regex);
+    TEST_CHECK((*grepAction)[0].query == "^error");
+    TEST_CHECK((*grepAction)[0].limit == 10);
+
+    const auto webSearch = parseAiActions(R"J({"type":"web_search","query":"meson build docs"})J");
+    TEST_CHECK(webSearch.has_value() && webSearch->size() == 1);
+    TEST_CHECK((*webSearch)[0].kind == AiActionKind::WebSearch);
+    TEST_CHECK((*webSearch)[0].query == "meson build docs");
+    TEST_CHECK(!parseAiActions(R"J({"type":"web_search","query":""})J").has_value());
+
+    const auto listPage = parseAiActions(R"J({"type":"list_directory","path":"sub","offset":40,"limit":25})J");
+    TEST_CHECK(listPage.has_value() && listPage->size() == 1);
+    TEST_CHECK((*listPage)[0].kind == AiActionKind::ListDirectory);
+    TEST_CHECK((*listPage)[0].offset == 40);
+    TEST_CHECK((*listPage)[0].limit == 25);
+
+    const auto readNegative = parseAiActions(R"J({"type":"read_file","path":"a.txt","offset":-5,"limit":-1})J");
+    TEST_CHECK(readNegative.has_value());
+    TEST_CHECK((*readNegative)[0].offset == 0);
+    TEST_CHECK((*readNegative)[0].limit == 0);
+
+    const auto extendedBatch = parseAiActions(
+        R"J([{"type":"mkdir","path":"out"},{"type":"edit_file","path":"out/a.txt","content":"x"},{"type":"move","path":"out/a.txt","destination":"done"}])J"
+    );
+    TEST_CHECK(extendedBatch.has_value() && extendedBatch->size() == 3);
+    TEST_CHECK((*extendedBatch)[0].kind == AiActionKind::MakeDirectory);
+    TEST_CHECK((*extendedBatch)[1].kind == AiActionKind::EditFile);
+    TEST_CHECK((*extendedBatch)[2].kind == AiActionKind::MovePath);
+  }
+
+  void testPaginationAndSearch() {
+    const auto root = std::filesystem::temp_directory_path() / ("luciole-ai-search-test-" + std::to_string(::getpid()));
+    std::filesystem::remove_all(root);
+    std::filesystem::create_directories(root / "sub");
+    std::filesystem::create_directories(root / ".git");
+    {
+      std::ofstream(root / "page.txt", std::ios::binary) << "one\ntwo\nthree\nfour\n";
+      std::ofstream(root / "a.txt", std::ios::binary) << "alpha\nHello there\n";
+      std::ofstream(root / "sub/b.txt", std::ios::binary) << "nothing\nhello again\n";
+      std::ofstream(root / "c.cpp", std::ios::binary) << "hello cpp\n";
+      std::ofstream(root / ".git/config", std::ios::binary) << "hello git\n";
+      std::ofstream(root / "bin.dat", std::ios::binary).write("hello\0binary", 12);
+    }
+
+    const auto pagePath = (root / "page.txt").string();
+    const auto page = readAiFile(pagePath, 256 * 1024, 2, 2);
+    TEST_CHECK(page.ok);
+    TEST_CHECK(page.text == "2\ttwo\n3\tthree\n");
+
+    const auto tail = readAiFile(pagePath, 256 * 1024, 3, 0);
+    TEST_CHECK(tail.ok);
+    TEST_CHECK(tail.text == "3\tthree\n4\tfour\n");
+
+    const auto outOfRange = readAiFile(pagePath, 256 * 1024, 9, 2);
+    TEST_CHECK(!outOfRange.ok);
+    TEST_CHECK(outOfRange.text == i18n::tr("ai.tool.error-range", "offset", 9L));
+
+    const auto clipped = readAiFile(pagePath, 6, 1, 0);
+    TEST_CHECK(clipped.ok);
+    TEST_CHECK(clipped.text.starts_with("1\tone\n"));
+    TEST_CHECK(clipped.text.contains(i18n::tr("ai.tool.range-truncated", "bytes", 6L)));
+
+    const auto binaryPage = readAiFile((root / "bin.dat").string(), 256 * 1024, 1, 0);
+    TEST_CHECK(!binaryPage.ok);
+
+    const auto byName = luciole::ai::searchAiFiles(root.string(), "*.txt", "");
+    TEST_CHECK(byName.ok);
+    TEST_CHECK(byName.text == "a.txt\npage.txt\nsub/b.txt");
+
+    const auto byContent = luciole::ai::searchAiFiles(root.string(), "*.txt", "hello");
+    TEST_CHECK(byContent.ok);
+    TEST_CHECK(byContent.text.contains("a.txt:2: Hello there"));
+    TEST_CHECK(byContent.text.contains("sub/b.txt:2: hello again"));
+    TEST_CHECK(!byContent.text.contains("c.cpp"));
+    TEST_CHECK(!byContent.text.contains("git"));
+    TEST_CHECK(!byContent.text.contains("page.txt"));
+
+    const auto allContent = luciole::ai::searchAiFiles(root.string(), "", "hello");
+    TEST_CHECK(allContent.ok);
+    TEST_CHECK(allContent.text.contains("c.cpp:1: hello cpp"));
+    TEST_CHECK(!allContent.text.contains(".git"));
+    TEST_CHECK(!allContent.text.contains("bin.dat"));
+
+    const auto limited = luciole::ai::searchAiFiles(root.string(), "*.txt", "hello", 1);
+    TEST_CHECK(limited.ok);
+    TEST_CHECK(limited.text.contains(i18n::tr("ai.tool.search-truncated", "limit", 1L)));
+    TEST_CHECK(limited.text.starts_with("a.txt:2: Hello there"));
+
+    const auto byRegex = luciole::ai::searchAiFiles(root.string(), "*.txt", "^hello again", 50, true);
+    TEST_CHECK(byRegex.ok);
+    TEST_CHECK(byRegex.text.contains("sub/b.txt:2: hello again"));
+    TEST_CHECK(!byRegex.text.contains("a.txt:2: Hello there"));
+    const auto badRegex = luciole::ai::searchAiFiles(root.string(), "*.txt", "[", 50, true);
+    TEST_CHECK(!badRegex.ok);
+    TEST_CHECK(badRegex.text == i18n::tr("ai.tool.error-regex", "query", "["));
+
+    TEST_CHECK(!luciole::ai::searchAiFiles((root / "missing").string(), "*", "").ok);
+    TEST_CHECK(!luciole::ai::searchAiFiles(pagePath, "*", "").ok);
+
+    std::filesystem::remove_all(root);
   }
 
   void testParseBatches() {
@@ -387,11 +568,15 @@ namespace {
     const auto twoEntries = listAiDirectory(files.string(), 2);
     TEST_CHECK(twoEntries.ok);
     TEST_CHECK(twoEntries.text.starts_with("a.txt\nb.txt\n"));
-    TEST_CHECK(twoEntries.text.ends_with("…"));
+    TEST_CHECK(twoEntries.text.contains(i18n::tr("ai.tool.list-truncated", "shown", 2L, "total", 5L, "offset", 2L)));
     TEST_CHECK(!twoEntries.text.contains("c.txt"));
+    const auto secondPage = listAiDirectory(files.string(), 2, 2);
+    TEST_CHECK(secondPage.ok);
+    TEST_CHECK(secondPage.text.starts_with("c.txt"));
+    TEST_CHECK(!secondPage.text.contains("a.txt"));
     const auto allEntries = listAiDirectory(files.string(), 5);
     TEST_CHECK(allEntries.ok && allEntries.text.contains("c.txt"));
-    TEST_CHECK(!allEntries.text.contains("…"));
+    TEST_CHECK(!allEntries.text.contains("showing"));
     TEST_CHECK(!listAiDirectory((files / "missing").string()).ok);
     std::filesystem::remove_all(files);
   }
@@ -400,9 +585,11 @@ namespace {
 int main() {
   try {
     testParseSingleActions();
+    testExtendedActions();
     testParseBatches();
     testPathConfinement();
     testFileTools();
+    testPaginationAndSearch();
     testParseAndConfinementEdges();
     std::println("ai chat checks passed");
     return 0;

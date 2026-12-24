@@ -25,4 +25,6 @@ namespace luciole {
   };
   // Runs on a preview worker thread: extracts text from doc/docx/odt/epub, or renders the first PDF page to pixels.
   DocumentPreview renderDocumentPreview(const DirectoryEntry& entry, int pixels, GCancellable* cancel);
+  // Extracts plain text from a doc/docx/odt/epub/pdf file path (worker thread, no DirectoryEntry required).
+  DocumentPreview extractDocumentText(const std::string& path, GCancellable* cancel = nullptr);
 } // namespace luciole

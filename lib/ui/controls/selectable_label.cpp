@@ -14,6 +14,15 @@ class SelectableLabel::Backdrop final : public CustomDrawNode {
 public:
   Backdrop() { setHitTestVisible(false); }
 
+  void setFill(ColorRole role, float alpha) {
+    if (m_role == role && m_alpha == alpha) {
+      return;
+    }
+    m_role = role;
+    m_alpha = alpha;
+    markPaintDirty();
+  }
+
   void setRanges(std::vector<TextSelectionRect> ranges, float x, float y) {
     if (m_ranges == ranges && m_x == x && m_y == y) {
       return;
@@ -25,7 +34,7 @@ public:
   }
 
   void draw(RenderBackend& backend, const CustomDrawContext& context) const override {
-    const RoundedRectStyle style{.fill = colorForRole(ColorRole::PrimaryContainer, context.opacity)};
+    const RoundedRectStyle style{.fill = colorForRole(m_role, context.opacity * m_alpha)};
     for (const auto& range : m_ranges) {
       backend.drawRect(
           context.surfaceWidth, context.surfaceHeight, range.width, range.height, style,
@@ -38,6 +47,8 @@ private:
   std::vector<TextSelectionRect> m_ranges;
   float m_x = 0.0F;
   float m_y = 0.0F;
+  ColorRole m_role = ColorRole::Primary;
+  float m_alpha = 0.35F;
 };
 
 SelectableLabel::SelectableLabel() {
@@ -80,6 +91,8 @@ void SelectableLabel::setText(std::string_view text, bool markup) {
     markLayoutDirty();
   }
 }
+
+void SelectableLabel::setSelectionFillRole(ColorRole role, float alpha) { m_selection->setFill(role, alpha); }
 
 void SelectableLabel::clearSelection() { select(0, 0); }
 

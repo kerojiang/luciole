@@ -140,6 +140,7 @@ struct luciole::CreateService::State {
   std::shared_ptr<LinkSource> linkSource;
   CancelToken token;
   bool active = false;
+  bool replace = false;
   std::function<void()> changed;
   void notify() const {
     const auto callback = changed;
@@ -224,8 +225,8 @@ bool luciole::CreateService::prepareImage(const Location& parent, std::string by
   return prepareTarget(parent, CreateKind::Image, std::nullopt, std::move(bytes));
 }
 
-bool luciole::CreateService::prepareText(const Location& parent, std::string bytes) {
-  return prepareTarget(parent, CreateKind::EmptyFile, std::nullopt, std::move(bytes));
+bool luciole::CreateService::prepareText(const Location& parent, std::string bytes, bool replace) {
+  return prepareTarget(parent, CreateKind::EmptyFile, std::nullopt, std::move(bytes), replace);
 }
 bool luciole::CreateService::prepareLink(const DirectoryEntry& source) {
   if (busy()
@@ -313,13 +314,15 @@ bool luciole::CreateService::createLink(const Location& parent, std::string name
   return true;
 }
 bool luciole::CreateService::prepareTarget(
-    const Location& parent, CreateKind kind, std::optional<DocumentTemplate> source, std::optional<std::string> image
+    const Location& parent, CreateKind kind, std::optional<DocumentTemplate> source, std::optional<std::string> image,
+    bool replace
 ) {
   if (busy()) {
     return false;
   }
   m_state->target.reset();
   m_state->linkSource.reset();
+  m_state->replace = replace;
   m_state->snapshot = {
       .status = CreateStatus::Preparing,
       .kind = kind,
@@ -362,7 +365,11 @@ bool luciole::CreateService::create(std::string name) {
   m_state->snapshot.error.reset();
   State::launch(
       m_state,
-      [target = m_state->target, kind = m_state->snapshot.kind, name = std::move(name)](const CancelToken& token) {
+      [target = m_state->target, kind = m_state->snapshot.kind, name = std::move(name),
+       replace = m_state->replace](const CancelToken& token) {
+        if (replace && target->provider) {
+          throwFileError(FileErrorKind::Unsupported, i18n::tr("create.service.non-native"));
+        }
         if (target->provider) {
           if (target->source) {
             target->source->requireCurrent();
@@ -439,6 +446,59 @@ bool luciole::CreateService::create(std::string name) {
           return reply;
         }
         CreationStage stage(target->directory.get());
+        if (replace) {
+          struct stat existing{};
+          if (::fstatat(target->directory.get(), name.c_str(), &existing, AT_SYMLINK_NOFOLLOW) != 0) {
+            throwErrno(errno);
+          }
+          if (!S_ISREG(existing.st_mode)) {
+            throwFileError(FileErrorKind::InvalidArgument, i18n::tr("create.service.replace-file"));
+          }
+          const Fd previous(
+              checkedFd(::openat(target->directory.get(), name.c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC))
+          );
+          stage.adopt(
+              checkedFd(::openat(stage.fd(), "item", O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600))
+          );
+          if (kind == CreateKind::Image || (kind == CreateKind::EmptyFile && target->image.has_value())) {
+            writeCreationData(*target->image, stage.item(), token);
+          }
+          if (::fchmod(stage.item(), existing.st_mode & 07777) != 0) {
+            throwErrno(errno);
+          }
+          if (token.cancelled()) {
+            return Reply{};
+          }
+          // Atomically swap the staged content with the visible file; the old inode stays pinned for Undo.
+          stage.exchange(name, target->directory.get(), previous.get());
+          if (::unlinkat(stage.fd(), "item", 0) != 0) {
+            throwErrno(errno);
+          }
+          Reply reply{
+              .target = {},
+              .destination = Location::fromPath((std::filesystem::path(target->path) / name).native()),
+              .error = {},
+              .linkSource = {},
+              .receipt = {}
+          };
+          try {
+            reply.receipt = CreateReceipt::captureReplacement(
+                kind, *reply.destination, target->directory.get(), stage.item(), previous.get()
+            );
+          } catch (const FileErrorException&) {
+            // The replacement is applied even when optional history capture fails.
+          }
+          if (!stage.clear()) {
+            reply.receipt.reset();
+            reply.error = FileError{
+                .kind = FileErrorKind::Other,
+                .message = i18n::tr(
+                    "create.service.cleanup-failed", "path", luciole::filenameDisplayText(stage.recoveryPath())
+                )
+            };
+          }
+          return reply;
+        }
         stage.adopt(checkedFd(::openat(stage.fd(), "item", O_RDWR | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0666)));
         if (kind == CreateKind::Document) {
           auto& source = *target->source;

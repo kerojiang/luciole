@@ -14,6 +14,7 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <glib.h>
+#include <mutex>
 #include <poll.h>
 #include <string>
 #include <string_view>
@@ -291,7 +292,7 @@ namespace luciole::ai {
 
   ExecutionResult AiExecutor::executeBlocking(
       const std::string& workingDirectory, const std::string& language, const std::string& script, bool userConfirmed,
-      const std::shared_ptr<AiExecutionHandle>& handle
+      const std::shared_ptr<AiExecutionHandle>& handle, const AiSafetyConfig& safety
   ) {
     if (handle && handle->cancelled.load(std::memory_order_relaxed)) {
       ExecutionResult result = failure(i18n::tr("ai.error.cancelled"));
@@ -305,11 +306,11 @@ namespace luciole::ai {
     scriptResult.language = language;
     scriptResult.script = script;
     scriptResult.riskLevel = "low";
-    const ScriptAssessment assessment = assessAiScript(scriptResult, workingDirectory);
+    const ScriptAssessment assessment = assessAiScript(scriptResult, workingDirectory, safety);
     if (!assessment.allowed()) {
       return failure(joinErrors(assessment.blockers));
     }
-    if (assessment.level == ScriptRiskLevel::Risky && !userConfirmed) {
+    if (assessment.level == ScriptRiskLevel::Risky && safety.requireConfirmation && !userConfirmed) {
       return failure(i18n::tr("ai.error.confirmation-required"));
     }
     std::error_code ec;
@@ -334,12 +335,41 @@ namespace luciole::ai {
     ::close(fd);
 
     std::vector<std::string> argv;
-    if (language == "bash") {
-      argv = {"/bin/bash", temp.path};
-    } else {
-      argv = {"python3", temp.path};
+    bool sandboxed = false;
+    if (safety.sandbox) {
+      gchar* bwrapPath = g_find_program_in_path("bwrap");
+      if (bwrapPath != nullptr) {
+        static std::once_flag probeOnce;
+        static bool probeOk = false;
+        std::call_once(probeOnce, [path = std::string(bwrapPath)] {
+          const ExecutionResult probe =
+              runProcess({path, "--ro-bind", "/", "/", "--dev", "/dev", "--proc", "/proc", "true"}, "/", {});
+          probeOk = probe.exitCode == 0;
+        });
+        if (probeOk) {
+          argv = buildSandboxedCommand(cwd.string(), temp.path, language);
+          argv[0] = bwrapPath;
+          sandboxed = true;
+        }
+        g_free(bwrapPath);
+      }
+    }
+    if (!sandboxed) {
+      if (language == "bash") {
+        argv = {"/bin/bash", temp.path};
+      } else {
+        argv = {"python3", temp.path};
+      }
     }
     ExecutionResult result = runProcess(argv, cwd.string(), handle);
+    if (safety.sandbox && !sandboxed) {
+      const std::string note = i18n::tr("ai.sandbox.unavailable");
+      if (!result.stderrText.empty()) {
+        result.stderrText = note + "\n" + result.stderrText;
+      } else {
+        result.stderrText = note;
+      }
+    }
     if (result.cancelled) {
       const std::string cancelledMessage = i18n::tr("ai.error.cancelled");
       if (!result.stderrText.empty()) {
@@ -350,13 +380,38 @@ namespace luciole::ai {
     return result;
   }
 
+  std::vector<std::string> buildSandboxedCommand(
+      const std::string& workingDirectory, const std::string& scriptPath, const std::string& language
+  ) {
+    std::vector<std::string> argv = {
+        "bwrap", "--die-with-parent", "--ro-bind", "/",         "/",        "--dev",    "/dev", "--proc",
+        "/proc", "--tmpfs",           "/tmp",      "--ro-bind", scriptPath, scriptPath,
+    };
+    const char* runtime = g_getenv("XDG_RUNTIME_DIR");
+    if (runtime != nullptr && *runtime != '\0' && g_file_test(runtime, G_FILE_TEST_IS_DIR)) {
+      argv.insert(argv.end(), {"--bind", runtime, runtime});
+    }
+    if (g_file_test("/tmp/.X11-unix", G_FILE_TEST_IS_DIR)) {
+      argv.insert(argv.end(), {"--ro-bind", "/tmp/.X11-unix", "/tmp/.X11-unix"});
+    }
+    argv.insert(argv.end(), {"--bind", workingDirectory, workingDirectory, "--chdir", workingDirectory, "--"});
+    if (language == "bash") {
+      argv.emplace_back("/bin/bash");
+    } else {
+      argv.emplace_back("python3");
+    }
+    argv.push_back(scriptPath);
+    return argv;
+  }
+
   std::shared_ptr<AiExecutionHandle> AiExecutor::executeAsync(
       const std::string& workingDirectory, const std::string& language, const std::string& script, bool userConfirmed,
-      std::function<void(ExecutionResult)> callback
+      std::function<void(ExecutionResult)> callback, const AiSafetyConfig& safety
   ) {
     auto handle = std::make_shared<AiExecutionHandle>();
-    std::thread([handle, workingDirectory, language, script, userConfirmed, callback = std::move(callback)] mutable {
-      auto result = executeBlocking(workingDirectory, language, script, userConfirmed, handle);
+    std::thread([handle, workingDirectory, language, script, userConfirmed, safety,
+                 callback = std::move(callback)] mutable {
+      auto result = executeBlocking(workingDirectory, language, script, userConfirmed, handle, safety);
       if (callback) {
         postToMain([callback = std::move(callback), result = std::move(result)] mutable {
           callback(std::move(result));

@@ -1,6 +1,7 @@
 #include "ai/ai_attachments.h"
 
 #include "i18n/i18n.h"
+#include "thumbnails/document_preview.h"
 
 #include <algorithm>
 #include <cctype>
@@ -170,6 +171,25 @@ namespace luciole::ai {
     }
     if (isUnsupportedImageExtension(extension)) {
       return std::unexpected(i18n::tr("ai.attachment.error.unsupported-image", "name", name));
+    }
+    if (extension == "doc" || extension == "docx" || extension == "odt" || extension == "epub" || extension == "pdf") {
+      const auto extracted = luciole::extractDocumentText(path, nullptr);
+      if (!extracted.shown) {
+        return std::unexpected(
+            extracted.message.empty() ? i18n::tr("ai.attachment.error.unsupported", "name", name) : extracted.message
+        );
+      }
+      std::string text = extracted.text;
+      if (text.size() > kMaxAttachmentTextBytes) {
+        text.resize(kMaxAttachmentTextBytes);
+        text += "\n…（文档文本过长，已截断）";
+      }
+      return AiAttachment{
+          .kind = AiAttachmentKind::Text,
+          .name = std::move(name),
+          .mimeType = "text/plain",
+          .data = std::move(text),
+      };
     }
 
     if (size > kMaxAttachmentTextBytes) {
