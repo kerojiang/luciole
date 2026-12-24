@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdio>
 #include <cstdlib>
 #include <filesystem>
 #include <fnmatch.h>
@@ -160,106 +161,517 @@ namespace luciole::ai {
       return std::nullopt;
     }
 
-    // Recovers a string field from JSON that models wrote with unescaped quotes inside the value.
-    std::optional<std::string> looseJsonField(std::string_view text, std::initializer_list<const char*> keys) {
-      const auto looksLikeNextKey = [&](std::size_t comma) {
-        auto pos = comma + 1;
-        while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos]))) {
+    std::size_t skipJsonWhitespace(std::string_view text, std::size_t pos) {
+      while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos]))) {
+        ++pos;
+      }
+      return pos;
+    }
+
+    bool isJsonHexDigit(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+
+    // Number of consecutive backslashes immediately before `pos`.
+    std::size_t backslashesBefore(std::string_view text, std::size_t pos) {
+      std::size_t count = 0;
+      while (pos > count && text[pos - count - 1] == '\\') {
+        ++count;
+      }
+      return count;
+    }
+
+    // True when `comma` is followed by something shaped like a key (`"key":`, `'key':` or bare `key:`),
+    // also tolerating stray backslashes before the quotes.
+    bool looksLikeNextKey(std::string_view text, std::size_t comma) {
+      std::size_t pos = skipJsonWhitespace(text, comma + 1);
+      if (pos < text.size() && text[pos] == '\\') {
+        ++pos;
+      }
+      if (pos >= text.size()) {
+        return false;
+      }
+      if (text[pos] == '"' || text[pos] == '\'') {
+        const char quote = text[pos];
+        ++pos;
+        const std::size_t keyStart = pos;
+        while (pos < text.size()) {
+          if (text[pos] == quote) {
+            break;
+          }
+          if (text[pos] == '\\' && pos + 1 < text.size() && text[pos + 1] == quote) {
+            ++pos;
+            break;
+          }
+          if (text[pos] == '\n' || text[pos] == '\r' || pos - keyStart > 48) {
+            return false;
+          }
           ++pos;
         }
-        if (pos >= text.size() || text[pos] != '"') {
+        if (pos >= text.size() || text[pos] != quote) {
           return false;
         }
         ++pos;
-        while (pos < text.size() && text[pos] != '"') {
+      } else if (std::isalpha(static_cast<unsigned char>(text[pos])) || text[pos] == '_') {
+        const std::size_t keyStart = pos;
+        while (pos < text.size()
+               && (std::isalnum(static_cast<unsigned char>(text[pos])) || text[pos] == '_' || text[pos] == '-')) {
+          ++pos;
+        }
+        if (pos - keyStart > 48) {
+          return false;
+        }
+      } else {
+        return false;
+      }
+      pos = skipJsonWhitespace(text, pos);
+      return pos < text.size() && text[pos] == ':';
+    }
+
+    // Single quotes are only treated as string delimiters at positions where a JSON string can start, so
+    // prose apostrophes such as "It's" are left untouched.
+    bool canStartSingleQuotedString(std::string_view text, std::size_t pos, bool expectKey, bool insideContainer) {
+      if (!insideContainer) {
+        return false;
+      }
+      if (expectKey) {
+        return true;
+      }
+      std::size_t before = pos;
+      while (before > 0 && std::isspace(static_cast<unsigned char>(text[before - 1]))) {
+        --before;
+      }
+      if (before == 0) {
+        return false;
+      }
+      const char previous = text[before - 1];
+      return previous == ':' || previous == ',' || previous == '[' || previous == '{';
+    }
+
+    // Decides whether the quote at `quotePos` structurally closes the current JSON string. A quote
+    // followed by a comma closes an object value only when what follows looks like the next object key,
+    // so shell text such as `echo "a","b"` inside a script string stays intact.
+    bool quoteClosesString(
+        std::string_view text, std::size_t quotePos, bool isKey, bool directArrayElement, bool escapedQuote
+    ) {
+      std::size_t pos = skipJsonWhitespace(text, quotePos + 1);
+      if (pos >= text.size()) {
+        return true;
+      }
+      const char next = text[pos];
+      if (isKey) {
+        return next == ':';
+      }
+      if (next == ',') {
+        return directArrayElement || looksLikeNextKey(text, pos);
+      }
+      if (next == '}' || next == ']') {
+        const std::size_t after = skipJsonWhitespace(text, pos + 1);
+        if (after >= text.size()) {
+          return true;
+        }
+        const char follower = text[after];
+        if (escapedQuote) {
+          return follower == ',' || follower == '}' || follower == ']' || follower == '[' || follower == '{';
+        }
+        const bool continuesText = std::isalnum(static_cast<unsigned char>(follower))
+            || follower == '_'
+            || follower == '\\'
+            || follower == '"';
+        return !continuesText;
+      }
+      return false;
+    }
+
+    // Repairs the JSON mistakes models commonly make when writing actions: stray or over-escaped quotes
+    // at field boundaries, unescaped quotes inside string values, raw newlines/tabs inside strings,
+    // unknown backslash escapes (for example \d in regexes) and trailing commas. The repaired text is
+    // still validated by the JSON parser afterwards; truncation is never auto-closed.
+    std::string repairJsonText(std::string_view text) {
+      std::string out;
+      out.reserve(text.size() + 64);
+      std::vector<char> containers;
+      bool expectKey = false;
+      bool inString = false;
+      bool stringIsKey = false;
+      char stringDelimiter = '"';
+      for (std::size_t i = 0; i < text.size();) {
+        const char c = text[i];
+        const bool directArrayElement = !containers.empty() && containers.back() == '[';
+        if (inString) {
+          if (c == '\\' && i + 1 < text.size()) {
+            const char escaped = text[i + 1];
+            if (stringDelimiter == '\'' && escaped == '\'') {
+              out += '\'';
+              i += 2;
+              continue;
+            }
+            if (escaped == '"') {
+              if (stringDelimiter == '\'') {
+                out += "\\\"";
+                i += 2;
+                continue;
+              }
+              if (quoteClosesString(text, i + 1, stringIsKey, directArrayElement, true)) {
+                out += '"';
+                inString = false;
+                expectKey = false;
+                i += 2;
+              } else {
+                out += "\\\"";
+                i += 2;
+              }
+              continue;
+            }
+            if (escaped == '\\'
+                || escaped == '/'
+                || escaped == 'b'
+                || escaped == 'f'
+                || escaped == 'n'
+                || escaped == 'r'
+                || escaped == 't') {
+              out += c;
+              out += escaped;
+              i += 2;
+              continue;
+            }
+            if (escaped == 'u'
+                && i + 5 < text.size()
+                && isJsonHexDigit(text[i + 2])
+                && isJsonHexDigit(text[i + 3])
+                && isJsonHexDigit(text[i + 4])
+                && isJsonHexDigit(text[i + 5])) {
+              out.append(text.substr(i, 6));
+              i += 6;
+              continue;
+            }
+            // Unknown escape (for example \d in a regex): escape the backslash and keep the character.
+            out += "\\\\";
+            ++i;
+            continue;
+          }
+          if (c == stringDelimiter) {
+            if (quoteClosesString(text, i, stringIsKey, directArrayElement, false)) {
+              out += '"';
+              inString = false;
+              expectKey = false;
+              ++i;
+            } else if (stringDelimiter == '\'') {
+              out += '\'';
+              ++i;
+            } else {
+              out += "\\\"";
+              ++i;
+            }
+            continue;
+          }
+          if (stringDelimiter == '\'' && c == '"') {
+            out += "\\\"";
+            ++i;
+            continue;
+          }
+          if (c == '\n') {
+            out += "\\n";
+            ++i;
+            continue;
+          }
+          if (c == '\r') {
+            out += "\\r";
+            ++i;
+            continue;
+          }
+          if (c == '\t') {
+            out += "\\t";
+            ++i;
+            continue;
+          }
+          if (static_cast<unsigned char>(c) < 0x20) {
+            char buffer[8] = {};
+            std::snprintf(buffer, sizeof(buffer), "\\u%04x", static_cast<unsigned int>(static_cast<unsigned char>(c)));
+            out += buffer;
+            ++i;
+            continue;
+          }
+          out += c;
+          ++i;
+          continue;
+        }
+        if (c == '"') {
+          stringIsKey = expectKey && !containers.empty() && containers.back() == '{';
+          stringDelimiter = c;
+          inString = true;
+          out += c;
+          ++i;
+          continue;
+        }
+        if (c == '\\' && i + 1 < text.size() && text[i + 1] == '"') {
+          // Stray backslash before an opening quote.
+          stringIsKey = expectKey && !containers.empty() && containers.back() == '{';
+          stringDelimiter = '"';
+          inString = true;
+          out += '"';
+          i += 2;
+          continue;
+        }
+        if (c == '\'' && canStartSingleQuotedString(text, i, expectKey, !containers.empty())) {
+          stringIsKey = expectKey && !containers.empty() && containers.back() == '{';
+          stringDelimiter = c;
+          inString = true;
+          out += '"';
+          ++i;
+          continue;
+        }
+        if (expectKey
+            && !containers.empty()
+            && containers.back() == '{'
+            && (std::isalpha(static_cast<unsigned char>(c)) || c == '_')) {
+          std::size_t end = i + 1;
+          while (end < text.size()
+                 && (std::isalnum(static_cast<unsigned char>(text[end])) || text[end] == '_' || text[end] == '-')) {
+            ++end;
+          }
+          out += '"';
+          out.append(text.substr(i, end - i));
+          out += '"';
+          expectKey = false;
+          i = end;
+          continue;
+        }
+        if (c == '{') {
+          containers.push_back('{');
+          expectKey = true;
+          out += c;
+          ++i;
+          continue;
+        }
+        if (c == '[') {
+          containers.push_back('[');
+          expectKey = false;
+          out += c;
+          ++i;
+          continue;
+        }
+        if (c == '}' || c == ']') {
+          std::size_t end = out.size();
+          while (end > 0 && std::isspace(static_cast<unsigned char>(out[end - 1]))) {
+            --end;
+          }
+          if (end > 0 && out[end - 1] == ',') {
+            out.erase(end - 1, 1);
+          }
+          if (!containers.empty()) {
+            containers.pop_back();
+          }
+          expectKey = false;
+          out += c;
+          ++i;
+          continue;
+        }
+        if (c == ',') {
+          out += c;
+          expectKey = !containers.empty() && containers.back() == '{';
+          ++i;
+          continue;
+        }
+        if (c == ':') {
+          out += c;
+          expectKey = false;
+          ++i;
+          continue;
+        }
+        out += c;
+        ++i;
+      }
+      return out;
+    }
+
+    std::string decodeLooseString(std::string_view raw) {
+      std::string out;
+      out.reserve(raw.size());
+      for (std::size_t i = 0; i < raw.size(); ++i) {
+        if (raw[i] != '\\' || i + 1 >= raw.size()) {
+          out += raw[i];
+          continue;
+        }
+        const char escaped = raw[i + 1];
+        switch (escaped) {
+        case '"':
+          out += '"';
+          ++i;
+          break;
+        case '\\':
+          out += '\\';
+          ++i;
+          break;
+        case '/':
+          out += '/';
+          ++i;
+          break;
+        case 'n':
+          out += '\n';
+          ++i;
+          break;
+        case 'r':
+          out += '\r';
+          ++i;
+          break;
+        case 't':
+          out += '\t';
+          ++i;
+          break;
+        case 'b':
+          out += '\b';
+          ++i;
+          break;
+        case 'f':
+          out += '\f';
+          ++i;
+          break;
+        default:
+          // Keep unknown escapes verbatim (for example \d or \u sequences in scripts).
+          out += '\\';
+          break;
+        }
+      }
+      return out;
+    }
+
+    // Recovers a field from damaged JSON that strict parsing could not handle. Field keys are only
+    // accepted at object-key positions; string values may contain raw quotes/newlines and may end with an
+    // escaped quote; bare numbers/booleans are returned as text.
+    std::optional<std::string> looseJsonField(std::string_view text, std::initializer_list<const char*> keys) {
+      for (std::size_t i = 0; i < text.size(); ++i) {
+        if (text[i] != '"') {
+          continue;
+        }
+        std::size_t start = i;
+        if (i > 0 && text[i - 1] == '\\') {
+          start = i - 1;
+        }
+        std::size_t before = start;
+        while (before > 0 && std::isspace(static_cast<unsigned char>(text[before - 1]))) {
+          --before;
+        }
+        if (before > 0 && text[before - 1] != '{' && text[before - 1] != ',') {
+          continue;
+        }
+        std::size_t pos = i + 1;
+        const std::size_t keyStart = pos;
+        while (pos < text.size() && text[pos] != '"' && text[pos] != '\\' && pos - keyStart <= 48) {
+          ++pos;
+        }
+        if (pos >= text.size() || pos == keyStart) {
+          continue;
+        }
+        const std::string_view keyName = text.substr(keyStart, pos - keyStart);
+        bool matches = false;
+        for (const char* key : keys) {
+          if (keyName == key) {
+            matches = true;
+            break;
+          }
+        }
+        if (!matches) {
+          continue;
+        }
+        if (text[pos] == '\\') {
+          if (pos + 1 >= text.size() || text[pos + 1] != '"') {
+            continue;
+          }
+          pos += 2;
+        } else {
+          ++pos;
+        }
+        pos = skipJsonWhitespace(text, pos);
+        if (pos >= text.size() || text[pos] != ':') {
+          continue;
+        }
+        pos = skipJsonWhitespace(text, pos + 1);
+        if (pos < text.size() && text[pos] == '\\' && pos + 1 < text.size() && text[pos + 1] == '"') {
           ++pos;
         }
         if (pos >= text.size()) {
-          return false;
+          continue;
         }
-        ++pos;
-        while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos]))) {
-          ++pos;
+        if (text[pos] != '"') {
+          // Bare scalar (number, true, false, null).
+          std::size_t end = pos;
+          while (end < text.size()
+                 && text[end] != ','
+                 && text[end] != '}'
+                 && text[end] != ']'
+                 && !std::isspace(static_cast<unsigned char>(text[end]))) {
+            ++end;
+          }
+          if (end > pos) {
+            return std::string(text.substr(pos, end - pos));
+          }
+          continue;
         }
-        return pos < text.size() && text[pos] == ':';
-      };
-      for (const char* key : keys) {
-        const std::string needle = std::string("\"") + key + "\"";
-        for (std::size_t from = 0; (from = text.find(needle, from)) != std::string_view::npos; from += needle.size()) {
-          auto pos = from + needle.size();
-          while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos]))) {
-            ++pos;
-          }
-          if (pos >= text.size() || text[pos] != ':') {
+        const std::size_t valueStart = pos + 1;
+        for (std::size_t q = valueStart; q < text.size(); ++q) {
+          if (text[q] != '"') {
             continue;
           }
-          ++pos;
-          while (pos < text.size() && std::isspace(static_cast<unsigned char>(text[pos]))) {
-            ++pos;
+          const std::size_t after = skipJsonWhitespace(text, q + 1);
+          bool closes = after >= text.size();
+          if (!closes && (text[after] == '}' || text[after] == ']')) {
+            closes = true;
           }
-          if (pos >= text.size() || text[pos] != '"') {
+          if (!closes && text[after] == ',' && looksLikeNextKey(text, after)) {
+            closes = true;
+          }
+          if (!closes) {
             continue;
           }
-          ++pos;
-          std::size_t end = std::string_view::npos;
-          for (std::size_t i = pos; i < text.size(); ++i) {
-            if (text[i] != '"') {
-              continue;
-            }
-            std::size_t backslashes = 0;
-            for (std::size_t j = i; j > pos && text[j - 1] == '\\'; --j) {
-              ++backslashes;
-            }
-            if (backslashes % 2 == 1) {
-              continue;
-            }
-            auto next = i + 1;
-            while (next < text.size() && std::isspace(static_cast<unsigned char>(text[next]))) {
-              ++next;
-            }
-            if (next >= text.size()) {
-              break;
-            }
-            if (text[next] == '}' || (text[next] == ',' && looksLikeNextKey(next))) {
-              end = i;
-              break;
-            }
+          std::size_t rawEnd = q;
+          if (backslashesBefore(text, q) % 2 == 1) {
+            --rawEnd;
           }
-          if (end == std::string_view::npos) {
-            continue;
-          }
-          std::string out;
-          const auto raw = text.substr(pos, end - pos);
-          for (std::size_t i = 0; i < raw.size(); ++i) {
-            if (raw[i] == '\\' && i + 1 < raw.size()) {
-              const char escaped = raw[i + 1];
-              if (escaped == '"' || escaped == '\\' || escaped == '/') {
-                out += escaped;
-                ++i;
-                continue;
-              }
-              if (escaped == 'n') {
-                out += '\n';
-                ++i;
-                continue;
-              }
-              if (escaped == 't') {
-                out += '\t';
-                ++i;
-                continue;
-              }
-              if (escaped == 'r') {
-                out += '\r';
-                ++i;
-                continue;
-              }
-            }
-            out += raw[i];
-          }
-          return out;
+          return decodeLooseString(text.substr(valueStart, rawEnd - valueStart));
         }
       }
       return std::nullopt;
+    }
+
+    std::vector<std::string> containerSnippets(std::string_view text) {
+      std::vector<std::string> snippets;
+      std::size_t index = 0;
+      while (index < text.size()) {
+        const char c = text[index];
+        if (c != '{' && c != '[') {
+          ++index;
+          continue;
+        }
+        auto container = balancedContainer(text, index);
+        if (!container) {
+          ++index;
+          continue;
+        }
+        index += container->size();
+        snippets.emplace_back(std::move(*container));
+      }
+      return snippets;
+    }
+
+    bool looksLikeActionJson(std::string_view text) {
+      for (const char* key : {"type", "action", "actions"}) {
+        const std::string plainNeedle = std::string("\"") + key + "\"";
+        const std::string escapedNeedle = std::string("\\\"") + key + "\\\"";
+        for (const auto& needle : {plainNeedle, escapedNeedle}) {
+          std::size_t at = 0;
+          while ((at = text.find(needle, at)) != std::string_view::npos) {
+            std::size_t pos = skipJsonWhitespace(text, at + needle.size());
+            if (pos < text.size() && text[pos] == ':') {
+              pos = skipJsonWhitespace(text, pos + 1);
+              if (pos < text.size()
+                  && (text[pos] == '"' || (text[pos] == '\\' && pos + 1 < text.size() && text[pos + 1] == '"'))) {
+                return true;
+              }
+            }
+            at += needle.size();
+          }
+        }
+      }
+      return false;
     }
 
     std::optional<std::string> normalizeLanguage(const std::string& raw) {
@@ -559,58 +971,157 @@ namespace luciole::ai {
       }
       return parsed;
     }
+
+    // Builds a JSON-like object from damaged text with loose field extraction; fromJson then performs the
+    // same validation as for strict JSON.
+    std::optional<Json> looseActionObject(std::string_view text) {
+      Json object = Json::object();
+      const auto take = [&](const char* field, std::initializer_list<const char*> keys) {
+        if (object.contains(field)) {
+          return;
+        }
+        if (auto value = looseJsonField(text, keys)) {
+          object[field] = std::move(*value);
+        }
+      };
+      take("type", {"type", "action"});
+      take("path", {"path", "file", "filename", "source", "from", "directory", "folder"});
+      take("destination", {"destination", "to", "target", "dest", "directory", "name", "new_name"});
+      take("name", {"name", "new_name"});
+      take("content", {"content", "text", "file_content"});
+      take("pattern", {"pattern", "glob", "name", "filename"});
+      take("query", {"query", "content", "text", "contains", "q", "keywords"});
+      take("language", {"language", "lang", "interpreter"});
+      take("script", {"script", "code", "source"});
+      take("explanation", {"explanation", "description"});
+      take("risk", {"risk", "risk_level", "riskLevel"});
+      take("offset", {"offset", "start_line", "from_line", "start"});
+      take("limit", {"limit", "lines", "line_count", "count", "max_entries", "max_results", "maxResults"});
+      take("regex", {"regex", "regular_expression"});
+      if (object.empty()) {
+        return std::nullopt;
+      }
+      return object;
+    }
+
+    std::expected<std::vector<AiAction>, std::string> parseAiActionsDepth(std::string_view response, int depth) {
+      const std::string_view trimmed = trimView(response);
+      if (trimmed.empty()) {
+        return std::unexpected(i18n::tr("ai.error.empty-response"));
+      }
+      // A model sometimes wraps the action JSON in a JSON string literal.
+      if (depth < 2 && trimmed.size() >= 2 && trimmed.front() == '"' && trimmed.back() == '"') {
+        const Json parsed = Json::parse(trimmed, nullptr, false);
+        if (parsed.is_string()) {
+          return parseAiActionsDepth(trimView(parsed.get<std::string>()), depth + 1);
+        }
+      }
+      if (auto parsed = parseContainer(trimmed)) {
+        return fromJson(std::move(*parsed));
+      }
+      if (const auto body = fencedJsonBody(trimmed); body && depth < 2) {
+        auto inner = parseAiActionsDepth(trimView(*body), depth + 1);
+        if (inner || looksLikeActionJson(*body)) {
+          return inner;
+        }
+      }
+      const std::string original(trimmed);
+      const std::string repaired = repairJsonText(trimmed);
+      if (repaired != original) {
+        if (auto parsed = parseContainer(repaired)) {
+          return fromJson(std::move(*parsed));
+        }
+      }
+      // One or more action objects/arrays, including comma-separated objects without an outer array.
+      const std::vector<std::string> sources =
+          repaired == original ? std::vector<std::string>{original} : std::vector<std::string>{repaired, original};
+      for (const auto& source : sources) {
+        std::vector<std::vector<AiAction>> groups;
+        std::optional<std::string> error;
+        for (const auto& snippet : containerSnippets(source)) {
+          Json parsed = Json::parse(snippet, nullptr, false);
+          if (parsed.is_discarded()) {
+            parsed = Json::parse(repairJsonText(snippet), nullptr, false);
+          }
+          const bool parsedContainer = !parsed.is_discarded() && (parsed.is_array() || parsed.is_object());
+          const bool actionShaped = parsedContainer
+              && (parsed.is_array()
+                  || parsed.contains("type")
+                  || parsed.contains("action")
+                  || parsed.contains("actions"));
+          if (actionShaped) {
+            auto result = fromJson(std::move(parsed));
+            if (!result) {
+              error = result.error();
+              break;
+            }
+            groups.push_back(std::move(*result));
+            continue;
+          }
+          if (!looksLikeActionJson(snippet)) {
+            continue;
+          }
+          auto loose = looseActionObject(snippet);
+          if (!loose) {
+            error = i18n::tr("ai.error.invalid-action");
+            break;
+          }
+          auto result = fromJson(std::move(*loose));
+          if (!result) {
+            error = result.error();
+            break;
+          }
+          groups.push_back(std::move(*result));
+        }
+        if (error) {
+          return std::unexpected(*error);
+        }
+        if (groups.empty()) {
+          continue;
+        }
+        if (groups.size() == 1) {
+          return std::move(groups.front());
+        }
+        std::vector<AiAction> merged;
+        for (auto& group : groups) {
+          for (auto& action : group) {
+            merged.push_back(std::move(action));
+          }
+        }
+        if (merged.size() > kMaxActionsPerBatch) {
+          return std::unexpected(
+              i18n::tr("ai.error.too-many-actions", "limit", static_cast<long>(kMaxActionsPerBatch))
+          );
+        }
+        for (const auto& action : merged) {
+          if (action.kind == AiActionKind::Reply) {
+            return std::unexpected(i18n::tr("ai.error.reply-not-alone"));
+          }
+        }
+        return merged;
+      }
+      // Damaged single object: recover fields loosely (only for object-like text or action markers, so
+      // prose that merely contains a braced pair of quoted words stays a plain reply).
+      if (looksLikeActionJson(trimmed) || trimmed.starts_with('{')) {
+        if (auto loose = looseActionObject(trimmed)) {
+          return fromJson(std::move(*loose));
+        }
+      }
+      // Looks like an action payload but could not be recovered: report an error so the model retries
+      // instead of showing broken JSON to the user as chat text.
+      if (looksLikeActionJson(trimmed)) {
+        return std::unexpected(i18n::tr("ai.error.invalid-action"));
+      }
+      // Not JSON: treat the reply as plain chat text.
+      AiAction reply;
+      reply.kind = AiActionKind::Reply;
+      reply.content = original;
+      return std::vector<AiAction>{std::move(reply)};
+    }
   } // namespace
 
   std::expected<std::vector<AiAction>, std::string> parseAiActions(std::string_view response) {
-    const std::string_view trimmed = trimView(response);
-    if (trimmed.empty()) {
-      return std::unexpected(i18n::tr("ai.error.empty-response"));
-    }
-    if (auto parsed = parseContainer(trimmed)) {
-      return fromJson(std::move(*parsed));
-    }
-    if (const auto body = fencedJsonBody(trimmed)) {
-      if (auto parsed = parseContainer(trimView(*body))) {
-        return fromJson(std::move(*parsed));
-      }
-    }
-    for (std::size_t index = 0; index < trimmed.size(); ++index) {
-      if (trimmed[index] != '{' && trimmed[index] != '[') {
-        continue;
-      }
-      const auto container = balancedContainer(trimmed, index);
-      if (!container) {
-        continue;
-      }
-      auto parsed = parseContainer(*container);
-      if (!parsed) {
-        continue;
-      }
-      const bool looksAction = parsed->is_array()
-          || (parsed->is_object()
-              && (parsed->contains("type") || parsed->contains("action") || parsed->contains("actions")));
-      if (looksAction) {
-        return fromJson(std::move(*parsed));
-      }
-    }
-    // A reply object whose content quotes were not escaped still has a recognizable shape; only its
-    // content text is shown, never the raw JSON wrapper.
-    if (const auto type = looseJsonField(trimmed, {"type", "action"})) {
-      const std::string kind = lower(std::string(trimView(*type)));
-      if (kind == "reply" || kind == "message" || kind == "chat") {
-        if (const auto content = looseJsonField(trimmed, {"content", "message", "text"})) {
-          AiAction reply;
-          reply.kind = AiActionKind::Reply;
-          reply.content = *content;
-          return std::vector<AiAction>{std::move(reply)};
-        }
-      }
-    }
-    // Not JSON: treat the reply as plain chat text.
-    AiAction reply;
-    reply.kind = AiActionKind::Reply;
-    reply.content = std::string(trimmed);
-    return std::vector<AiAction>{std::move(reply)};
+    return parseAiActionsDepth(response, 0);
   }
 
   std::optional<std::string> confineAiPath(const std::string& currentDirectory, std::string_view path) {

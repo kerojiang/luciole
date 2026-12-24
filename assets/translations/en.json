@@ -334,6 +334,7 @@
       "welcome": "Chat with me, or ask me to read, list, create or delete files, or to generate and run a script (risk-assessed). Confirmed actions can be undone with Ctrl+Z.",
       "merged": "Merged into the current turn: the model will answer the new message together with the previous one.",
       "side-question": "Answering the new question first; the unfinished task keeps running and resumes automatically afterwards (press Stop to abandon it).",
+      "side-question-unanswered": "The side question produced no text answer; the original task continues.",
       "backend-info": "Backend: {provider} · Model: {model}",
       "model-unset": "(not set)",
       "elapsed-seconds": "{seconds}s",

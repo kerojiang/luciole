@@ -69,22 +69,26 @@ namespace {
   }
 
   // Text shown for a side-question answer: its Reply content when the model obeyed the side
-  // instruction, otherwise the raw model text so the answer is never silently dropped.
+  // instruction. Tool actions returned by a side answer are never executed and never shown as raw JSON.
   std::string extractSideReplyText(const std::string& raw) {
     const auto actions = luciole::ai::parseAiActions(raw);
     if (!actions) {
-      return raw;
+      return i18n::tr("ai.chat.side-question-unanswered");
     }
     std::string text;
     for (const auto& action : *actions) {
-      if (action.kind == luciole::ai::AiActionKind::Reply) {
-        if (!text.empty()) {
-          text += "\n\n";
-        }
-        text += action.content;
+      if (action.kind != luciole::ai::AiActionKind::Reply) {
+        continue;
       }
+      if (!text.empty()) {
+        text += "\n\n";
+      }
+      text += action.content;
     }
-    return text.empty() ? raw : text;
+    if (text.empty()) {
+      return i18n::tr("ai.chat.side-question-unanswered");
+    }
+    return text;
   }
 
   // Converts one native tool call into a regular AI action so both modes share the execution pipeline.

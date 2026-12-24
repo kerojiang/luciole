@@ -55,8 +55,12 @@ namespace luciole::ai {
   };
 
   // Parses one model reply: a single action object, or a JSON array (or {"actions": [...]}) of actions
-  // executed in order within one session. A plain (non-JSON) reply becomes a single Reply action with the
-  // whole text. Reply may not be mixed into a batch. Error strings are localized and ready for the panel.
+  // executed in order within one session. Common model formatting mistakes are repaired first
+  // (missing outer array brackets, over-escaped or unescaped quotes, raw control characters, invalid
+  // backslash escapes, trailing commas, single-quoted/unquoted-key JSON); unrecoverable action JSON
+  // returns an error so the reply is never shown verbatim as chat text. A plain (non-JSON) reply becomes
+  // a single Reply action with the whole text. Reply may not be mixed into a batch. Error strings are
+  // localized and ready for the panel.
   std::expected<std::vector<AiAction>, std::string> parseAiActions(std::string_view response);
 
   // Resolves `path` relative to `currentDirectory` and returns the canonical absolute path only when it

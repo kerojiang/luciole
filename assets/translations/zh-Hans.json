@@ -334,6 +334,7 @@
       "welcome": "可以和我对话，也可以让我读取、列出、新建或删除文件，或生成并执行脚本（会先做风险评估）；经确认的操作可用 Ctrl+Z 撤销。",
       "merged": "已并入当前回复：模型会把新问题和上一个问题一起回答。",
       "side-question": "正在先回答新问题；之前未完成的任务会继续进行，并在回答后自动接着完成（点停止可放弃）。",
+      "side-question-unanswered": "插问没有返回文字回答；原任务会继续进行。",
       "backend-info": "后端：{provider} · 模型：{model}",
       "model-unset": "（未设置）",
       "elapsed-seconds": "{seconds} 秒",

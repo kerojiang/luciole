@@ -464,6 +464,113 @@ namespace {
     std::filesystem::remove_all(root);
   }
 
+  void testMalformedActionRecovery() {
+    // Consecutive action objects without an outer array (observed from a live model reply).
+    const auto commaSequence = parseAiActions(
+        R"J({"type":"list_directory","path":"."},{"type":"search_files","pattern":"*.log","path":"."},{"type":"search_files","pattern":"*.tmp","path":"."},{"type":"search_files","pattern":"*.bak","path":"."},{"type":"search_files","pattern":"*.swp","path":"."})J"
+    );
+    TEST_CHECK(commaSequence.has_value() && commaSequence->size() == 5);
+    TEST_CHECK((*commaSequence)[0].kind == AiActionKind::ListDirectory);
+    TEST_CHECK((*commaSequence)[1].kind == AiActionKind::SearchFiles);
+    TEST_CHECK((*commaSequence)[1].pattern == "*.log");
+    TEST_CHECK((*commaSequence)[4].pattern == "*.swp");
+
+    // Newline-separated action objects are combined into one batch as well.
+    const auto newlineSequence =
+        parseAiActions("{\"type\":\"list_directory\",\"path\":\".\"}\n{\"type\":\"read_file\",\"path\":\"a.txt\"}");
+    TEST_CHECK(newlineSequence.has_value() && newlineSequence->size() == 2);
+    TEST_CHECK((*newlineSequence)[1].kind == AiActionKind::ReadFile);
+
+    // Over-escaped closing quote before the next key (exact payload observed from a live model reply).
+    const std::string overEscaped =
+        R"J({"type":"run_script","language":"bash","script":"#!/bin/bash\necho \"=== 常见垃圾文件扫描 (跳过 Data/) ===\"\necho \"\"\necho \"--- .cache 目录大小 ---\"\ndu -sh .cache/ 2>/dev/null || echo \"不存在\"\necho \"\"\necho \"--- .npm 缓存 ---\"\ndu -sh .npm/ 2>/dev/null || echo \"不存在\"\necho \"\"\necho \"--- .pip 缓存 ---\"\ndu -sh .pip/ 2>/dev/null || echo \"不存在\"\necho \"\"\necho \"--- .gradle 缓存 ---\"\ndu -sh .gradle/ 2>/dev/null || echo \"不存在\"\necho \"\"\necho \"--- 查找 .log 文件 (排除 Data) ---\"\nfind . -path \"./Data\" -prune -o -name \"*.log\" -print 2>/dev/null\necho \"\"\necho \"--- 查找 .tmp 文件 (排除 Data) ---\"\nfind . -path \"./Data\" -prune -o -name \"*.tmp\" -print 2>/dev/null\necho \"\"\necho \"--- 查找 .bak 文件 (排除 Data) ---\"\nfind . -path \"./Data\" -prune -o -name \"*.bak\" -print 2>/dev/null\necho \"\"\necho \"--- 查找 .swp 文件 (排除 Data) ---\"\nfind . -path \"./Data\" -prune -o -name \"*.swp\" -print 2>/dev/null\necho \"\"\necho \"--- 查找 ~ 结尾的备份文件 (排除 Data) ---\"\nfind . -path \"./Data\" -prune -o -name \"*~\" -print 2>/dev/null\necho \"\"\necho \"--- 大于 100MB 的文件 (排除 Data) ---\"\nfind . -path \"./Data\" -prune -o -type f -size +100M -print 2>/dev/null\",\"explanation":"扫描当前用户主目录下常见的垃圾文件和大缓存目录，明确跳过 Data/ 文件夹","risk":"low"})J";
+    const auto recovered = parseAiActions(overEscaped);
+    TEST_CHECK(recovered.has_value() && recovered->size() == 1);
+    if (recovered && recovered->size() == 1) {
+      const auto& action = (*recovered)[0];
+      TEST_CHECK(action.kind == AiActionKind::RunScript);
+      TEST_CHECK(action.script.language == "bash");
+      TEST_CHECK(action.script.explanation == "扫描当前用户主目录下常见的垃圾文件和大缓存目录，明确跳过 Data/ 文件夹");
+      TEST_CHECK(action.script.riskLevel == "low");
+      TEST_CHECK(action.script.script.starts_with("#!/bin/bash\necho \"=== 常见垃圾文件扫描 (跳过 Data/) ===\"\n"));
+      TEST_CHECK(
+          action.script.script.contains("find . -path \"./Data\" -prune -o -type f -size +100M -print 2>/dev/null")
+      );
+      TEST_CHECK(!action.script.script.contains("explanation"));
+    }
+
+    // Unescaped double quotes inside a script value are repaired into valid content.
+    const auto rawQuotes = parseAiActions(R"J({"type":"run_script","script":"echo "hello" && echo "world""})J");
+    TEST_CHECK(rawQuotes.has_value() && rawQuotes->size() == 1);
+    TEST_CHECK((*rawQuotes)[0].script.script == "echo \"hello\" && echo \"world\"");
+
+    // Shell commas next to quotes must not terminate the script value early.
+    const auto commaQuotes = parseAiActions(R"J({"type":"run_script","script":"echo "a","b" done"})J");
+    TEST_CHECK(commaQuotes.has_value() && commaQuotes->size() == 1);
+    TEST_CHECK((*commaQuotes)[0].script.script == "echo \"a\",\"b\" done");
+
+    // Whole object whose quotes are all escaped once (as if wrapped in an extra string layer).
+    const auto escapedObject = parseAiActions(R"J({\"type\":\"read_file\",\"path\":\"a.txt\"})J");
+    TEST_CHECK(escapedObject.has_value() && escapedObject->size() == 1);
+    TEST_CHECK((*escapedObject)[0].kind == AiActionKind::ReadFile);
+    TEST_CHECK((*escapedObject)[0].path == "a.txt");
+
+    // Raw newlines/tabs inside a string value and trailing commas.
+    const auto rawControl =
+        parseAiActions("{\"type\":\"run_script\",\"script\":\"line1\nline2\tend\",\"risk\":\"low\",}");
+    TEST_CHECK(rawControl.has_value() && rawControl->size() == 1);
+    TEST_CHECK((*rawControl)[0].script.script == "line1\nline2\tend");
+
+    // Unknown backslash escapes (regex \d) are preserved instead of failing the whole action.
+    const auto badEscape = parseAiActions(R"J({"type":"search_files","query":"\d+","regex":true})J");
+    TEST_CHECK(badEscape.has_value() && badEscape->size() == 1);
+    TEST_CHECK((*badEscape)[0].query == "\\d+");
+    TEST_CHECK((*badEscape)[0].regex);
+
+    // JSON wrapped in a JSON string literal.
+    const auto stringified = parseAiActions(R"J("{\"type\":\"reply\",\"content\":\"wrapped\"}")J");
+    TEST_CHECK(stringified.has_value() && stringified->size() == 1);
+    TEST_CHECK((*stringified)[0].kind == AiActionKind::Reply);
+    TEST_CHECK((*stringified)[0].content == "wrapped");
+
+    // Broken action payloads inside a fenced block recover too.
+    const auto fencedBroken =
+        parseAiActions("```json\n{\"type\":\"run_script\",\"script\":\"echo \"hi\"\",\"risk\":\"low\"}\n```");
+    TEST_CHECK(fencedBroken.has_value() && fencedBroken->size() == 1);
+    TEST_CHECK((*fencedBroken)[0].script.script == "echo \"hi\"");
+
+    // Single-quoted and unquoted-key JSON-like payloads from models are normalized as well.
+    const auto singleQuoted = parseAiActions(R"J({'type':'run_script','script':'echo hi','risk':'low'})J");
+    TEST_CHECK(singleQuoted.has_value() && singleQuoted->size() == 1);
+    TEST_CHECK((*singleQuoted)[0].kind == AiActionKind::RunScript);
+    TEST_CHECK((*singleQuoted)[0].script.script == "echo hi");
+    const auto unquotedKeys = parseAiActions(R"J({type:"read_file",path:"a.txt"})J");
+    TEST_CHECK(unquotedKeys.has_value() && unquotedKeys->size() == 1);
+    TEST_CHECK((*unquotedKeys)[0].kind == AiActionKind::ReadFile);
+    TEST_CHECK((*unquotedKeys)[0].path == "a.txt");
+
+    // Apostrophes in surrounding prose must not disturb a double-quoted action.
+    const auto proseApostrophe = parseAiActions(R"J(It's here: {"type":"reply","content":"ok"})J");
+    TEST_CHECK(proseApostrophe.has_value() && proseApostrophe->size() == 1);
+    TEST_CHECK((*proseApostrophe)[0].kind == AiActionKind::Reply);
+    TEST_CHECK((*proseApostrophe)[0].content == "ok");
+
+    // Damaged but recognizable action JSON raises an error instead of being echoed as chat text.
+    const auto truncated = parseAiActions(R"J({"type":"run_script","script":"echo hi)J");
+    TEST_CHECK(!truncated.has_value());
+    const auto brokenKey = parseAiActions(R"J({"type":"read_file",,)J");
+    TEST_CHECK(!brokenKey.has_value());
+
+    // Ordinary prose (even with braces or quoted words) remains a plain reply.
+    const auto prose = parseAiActions("I use {a, b} pairs and \"quoted\" words.");
+    TEST_CHECK(prose.has_value() && prose->size() == 1);
+    TEST_CHECK((*prose)[0].kind == AiActionKind::Reply);
+    TEST_CHECK((*prose)[0].content == "I use {a, b} pairs and \"quoted\" words.");
+    const auto namedProse = parseAiActions(R"J(Use { "name": "Bob" } as an example.)J");
+    TEST_CHECK(namedProse.has_value() && namedProse->size() == 1);
+    TEST_CHECK((*namedProse)[0].kind == AiActionKind::Reply);
+  }
+
   void testParseAndConfinementEdges() {
     const auto nested = parseAiActions(R"J({"type":"reply","content":"obj {\"a\":[1,2]} ok"})J");
     TEST_CHECK(nested.has_value() && nested->size() == 1);
@@ -585,6 +692,7 @@ namespace {
 int main() {
   try {
     testParseSingleActions();
+    testMalformedActionRecovery();
     testExtendedActions();
     testParseBatches();
     testPathConfinement();
