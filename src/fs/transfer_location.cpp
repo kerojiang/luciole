@@ -90,7 +90,9 @@ namespace {
     const auto value = g_uri_get_port(uri);
     return value < 0 ? 445 : value;
   }
-  bool ftpScheme(std::string_view scheme) { return scheme == "ftp" || scheme == "ftps" || scheme == "ftpis"; }
+  bool ftpScheme(std::string_view scheme) {
+    return scheme == "ftp" || scheme == "ftps" || scheme == "ftpis" || scheme == "cftp";
+  }
   int ftpPort(std::string_view scheme) { return scheme == "ftpis" ? 990 : 21; }
   bool davScheme(std::string_view scheme) {
     return scheme == "dav" || scheme == "davs" || scheme == "dav+sd" || scheme == "davs+sd";

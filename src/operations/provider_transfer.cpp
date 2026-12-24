@@ -829,7 +829,8 @@ struct luciole::ProviderTransfer::State {
     return scheme
         && (g_ascii_strcasecmp(scheme, "ftp") == 0
             || g_ascii_strcasecmp(scheme, "ftps") == 0
-            || g_ascii_strcasecmp(scheme, "ftpis") == 0);
+            || g_ascii_strcasecmp(scheme, "ftpis") == 0
+            || g_ascii_strcasecmp(scheme, "cftp") == 0);
   }
   // Devices cannot rename or replace objects; gvfs FTP reports a cross-folder move as success while dropping the item.
   // SMB, NFS, WebDAV and SFTP publish directly as well, so every remote upload uses one direct publication path.
@@ -1462,7 +1463,10 @@ struct luciole::ProviderTransfer::State {
           || (readIsSymlink(parent.get()) && !node.parent.isAdmin())) {
         throwFileError(FileErrorKind::NotDirectory, i18n::tr("transfer.provider.not-folder"));
       }
-      if (g_file_info_has_attribute(parent.get(), G_FILE_ATTRIBUTE_ACCESS_CAN_WRITE)
+      // GVfs reports can-write=false without permission facts on several remote backends (FTP, SFTP), so only a
+      // native mount's bit is trusted as a refusal; remote writes are attempted and the backend can deny them.
+      if (node.parent.isNative()
+          && g_file_info_has_attribute(parent.get(), G_FILE_ATTRIBUTE_ACCESS_CAN_WRITE)
           && !g_file_info_get_attribute_boolean(parent.get(), G_FILE_ATTRIBUTE_ACCESS_CAN_WRITE)) {
         throwFileError(FileErrorKind::ReadOnly, i18n::tr("transfer.provider.read-only"));
       }

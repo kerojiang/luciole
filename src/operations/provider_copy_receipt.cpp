@@ -22,7 +22,7 @@ namespace {
   constexpr const char* kMarker = "history-token";
   bool ftpScheme(const Location& location) {
     const auto& uri = location.uri();
-    return uri.starts_with("ftp:") || uri.starts_with("ftps:") || uri.starts_with("ftpis:");
+    return uri.starts_with("ftp:") || uri.starts_with("ftps:") || uri.starts_with("ftpis:") || uri.starts_with("cftp:");
   }
   bool davScheme(const Location& location) {
     const auto& uri = location.uri();

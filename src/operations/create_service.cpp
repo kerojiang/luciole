@@ -5,6 +5,7 @@
 #include "fs/gio_interop.h"
 #include "fs/posix_fd.h"
 #include "fs/system_mounts.h"
+#include "fs/transfer_types.h"
 #include "i18n/i18n.h"
 #include "operations/create_receipt.h"
 #include "operations/creation_stage.h"
@@ -54,7 +55,7 @@ namespace {
         : path(std::move(path)),
           directory(luciole::checkedFd(::open(this->path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC))) {}
     Target(const luciole::Location& location, const luciole::CancelToken& token)
-        : provider(std::in_place, location, token, true) {}
+        : provider(std::in_place, location, token, true, luciole::ProviderItem::Proof::ContainingDirectory) {}
     void requireCurrent() const {
       const auto current = luciole::checkedFd(::open(path.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC));
       if (!luciole::sameIdentity(luciole::statFd(current.get()), luciole::statFd(directory.get()))) {
@@ -334,12 +335,16 @@ bool luciole::CreateService::prepareTarget(
   State::launch(
       m_state, [parent, source = std::move(source), image = std::move(image)](const CancelToken& token) mutable {
         const auto path = parent.nativePath();
-        if (!path && !parent.isAdmin()) {
+        // A mounted remote provider has a GVfs FUSE path, but only native filesystems may use POSIX creation; remote
+        // destinations publish through GIO in Target(provider), which the server-side permissions govern.
+        const bool local = parent.isNative();
+        const bool remote = !local && (parent.isAdmin() || transferLocationSupported(parent));
+        if ((!local && !remote) || (local && !path)) {
           throwFileError(FileErrorKind::Unsupported, i18n::tr("create.service.unsupported-folder"));
         }
-        const auto mount = openSystemMount(parent, token, true);
+        const auto mount = local || parent.isAdmin() ? openSystemMount(parent, token, true) : Fd{};
         const auto templateMount = source ? openSystemMount(source->location, token, false) : Fd{};
-        auto target = parent.isAdmin() ? std::make_shared<Target>(parent, token) : std::make_shared<Target>(*path);
+        auto target = remote ? std::make_shared<Target>(parent, token) : std::make_shared<Target>(*path);
         if (source) {
           target->source = std::make_unique<TemplateSource>(std::move(*source));
         }
@@ -367,48 +372,46 @@ bool luciole::CreateService::create(std::string name) {
       m_state,
       [target = m_state->target, kind = m_state->snapshot.kind, name = std::move(name),
        replace = m_state->replace](const CancelToken& token) {
-        if (replace && target->provider) {
-          throwFileError(FileErrorKind::Unsupported, i18n::tr("create.service.non-native"));
-        }
         if (target->provider) {
           if (target->source) {
             target->source->requireCurrent();
           }
-          auto destination = createProviderItem(
-              *target->provider, name, kind == CreateKind::Folder, token, [&](GOutputStream* stream) {
-                const auto write = [&](const char* bytes, std::size_t size) {
-                  GError* raw = nullptr;
-                  if (!g_output_stream_write_all(stream, bytes, size, nullptr, gioCancellable(token), &raw)) {
-                    const GErrorPtr error(raw);
-                    throw FileErrorException(fileError(*error));
-                  }
-                };
-                if (kind == CreateKind::Image || (kind == CreateKind::EmptyFile && target->image.has_value())) {
-                  write(target->image->data(), target->image->size());
-                } else if (kind == CreateKind::Document) {
-                  auto& source = *target->source;
-                  source.requireCurrent();
-                  std::array<char, 65536> buffer{};
-                  std::uint64_t offset = 0;
-                  while (offset < source.source.revision.size) {
-                    const auto count = ::pread(
-                        source.file.get(), buffer.data(),
-                        std::min<std::uint64_t>(buffer.size(), source.source.revision.size - offset),
-                        static_cast<off_t>(offset)
-                    );
-                    if (count < 0) {
-                      throwErrno(errno);
-                    }
-                    if (count == 0) {
-                      throwFileError(FileErrorKind::Changed, i18n::tr("create.service.template-changed"));
-                    }
-                    write(buffer.data(), static_cast<std::size_t>(count));
-                    offset += static_cast<std::uint64_t>(count);
-                  }
-                  source.requireCurrent();
-                }
+          const auto fill = [&](GOutputStream* stream) {
+            const auto writeChunk = [&](const char* bytes, std::size_t size) {
+              GError* raw = nullptr;
+              if (!g_output_stream_write_all(stream, bytes, size, nullptr, gioCancellable(token), &raw)) {
+                const GErrorPtr error(raw);
+                throw FileErrorException(fileError(*error));
               }
-          );
+            };
+            if (kind == CreateKind::Image || (kind == CreateKind::EmptyFile && target->image.has_value())) {
+              writeChunk(target->image->data(), target->image->size());
+            } else if (kind == CreateKind::Document) {
+              auto& source = *target->source;
+              source.requireCurrent();
+              std::array<char, 65536> buffer{};
+              std::uint64_t offset = 0;
+              while (offset < source.source.revision.size) {
+                const auto count = ::pread(
+                    source.file.get(), buffer.data(),
+                    std::min<std::uint64_t>(buffer.size(), source.source.revision.size - offset),
+                    static_cast<off_t>(offset)
+                );
+                if (count < 0) {
+                  throwErrno(errno);
+                }
+                if (count == 0) {
+                  throwFileError(FileErrorKind::Changed, i18n::tr("create.service.template-changed"));
+                }
+                writeChunk(buffer.data(), static_cast<std::size_t>(count));
+                offset += static_cast<std::uint64_t>(count);
+              }
+              source.requireCurrent();
+            }
+          };
+          auto destination = replace
+              ? replaceProviderItem(*target->provider, name, token, fill)
+              : createProviderItem(*target->provider, name, kind == CreateKind::Folder, token, fill);
           return Reply{
               .target = {}, .destination = std::move(destination), .error = {}, .linkSource = {}, .receipt = {}
           };

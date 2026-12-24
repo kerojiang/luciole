@@ -3,7 +3,26 @@
 #include "fs/transfer_types.h"
 
 #include <fcntl.h>
+#include <string>
 #include <unistd.h>
+
+namespace {
+  // GVfs reports an SMB share as the root of its mount, so g_file_get_parent() of the share is null; an item is
+  // inside a deleteable share (rather than the share root itself) when its URI path has a component below the share.
+  bool smbItemInsideShare(const luciole::Location& location) {
+    const auto& uri = location.uri();
+    const auto authority = uri.find("://");
+    if (authority == std::string::npos) {
+      return false;
+    }
+    const auto share = uri.find('/', authority + 3);
+    if (share == std::string::npos) {
+      return false;
+    }
+    const auto item = uri.find('/', share + 1);
+    return item != std::string::npos && item + 1 < uri.size();
+  }
+} // namespace
 
 luciole::FileAccess luciole::entryAccess(const DirectoryEntry& entry) {
   auto access = entry.access;
@@ -37,7 +56,7 @@ bool luciole::permanentDeletionSupported(const Location& location) {
     return !parent->isDeviceRoot();
   }
   // A server's SMB share is a mounted namespace, not a removable directory on the server.
-  return transferLocationSupported(location) && (!location.uri().starts_with("smb:") || parent->parent());
+  return transferLocationSupported(location) && (!location.uri().starts_with("smb:") || smbItemInsideShare(location));
 }
 
 bool luciole::permanentDeletionEligible(const DirectoryEntry& entry) {

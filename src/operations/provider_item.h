@@ -40,6 +40,11 @@ namespace luciole {
       const ProviderItem& parent, const std::string& name, bool folder, const CancelToken& token,
       const std::function<void(GOutputStream*)>& write
   );
+  // Replaces an existing regular file with staged private content; restores the previous file if staging fails.
+  Location replaceProviderItem(
+      const ProviderItem& parent, const std::string& name, const CancelToken& token,
+      const std::function<void(GOutputStream*)>& write
+  );
   Location renameProviderItem(const ProviderItem& source, const std::string& name, const CancelToken& token);
   // Captures and revalidates a non-following tree before deletion. Cancellation leaves completed effects intact.
   // Direct providers pass the captured containing directory. Their folder deletion may be recursive on

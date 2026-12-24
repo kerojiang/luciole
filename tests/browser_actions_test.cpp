@@ -1281,6 +1281,15 @@ namespace {
     remote.generation = ++data.generation;
     model.applySnapshot(remote);
     model.select(90);
+    // Supported remote providers rename through GIO and stay readable.
+    TEST_CHECK(R::state(A::Rename, c, R::capture(c)).enabled && R::state(A::Open, c, R::capture(c)).enabled);
+    // A remote provider outside the supported transfer namespaces still cannot rename.
+    test::editEntries(remote, [&](auto& entries) {
+      entries.front().place = luciole::Location::fromUri("https://example.test/files/remote");
+    });
+    remote.generation = ++data.generation;
+    model.applySnapshot(remote);
+    model.select(90);
     TEST_CHECK(!R::state(A::Rename, c, R::capture(c)).enabled && R::state(A::Open, c, R::capture(c)).enabled);
   }
   void testRenameHistoryActions() {

@@ -622,7 +622,7 @@ namespace luciole {
         .symlink = readIsSymlink(info) != FALSE,
         .size = std::nullopt,
         .modifiedSeconds = std::nullopt,
-        .access = readFileAccess(info),
+        .access = folder->isNative() ? readFileAccess(info) : remoteFileAccess(readFileAccess(info)),
     };
     entry.setDisplayName(g_file_info_get_display_name(info));
     if (entry.type == FileType::Shortcut) {
@@ -1345,7 +1345,9 @@ struct luciole::DirectorySession::State : std::enable_shared_from_this<State> {
           if (const auto state = request->state.lock(); state && state->scan == request->scan) {
             request->scan->accessPending = false;
             if (info) {
-              request->scan->metadata.access = readFileAccess(info.get());
+              request->scan->metadata.access = request->scan->folder->isNative()
+                  ? readFileAccess(info.get())
+                  : remoteFileAccess(readFileAccess(info.get()));
               // Native listings capture their baseline stamp via statx (same syscall as probes) so mixed-precision
               // FUSE drivers never produce a one-time GIO-vs-statx mismatch.
               if (!request->scan->local || !request->scan->stamp) {

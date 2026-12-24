@@ -4,6 +4,7 @@
 #include "fs/filename.h"
 #include "fs/posix_fd.h"
 #include "fs/system_mounts.h"
+#include "fs/transfer_types.h"
 #include "i18n/i18n.h"
 #include "operations/provider_item.h"
 
@@ -25,7 +26,10 @@ namespace {
           parent(luciole::checkedFd(::open(parentPath.c_str(), O_RDONLY | O_DIRECTORY | O_CLOEXEC))),
           item(luciole::checkedFd(::openat(parent.get(), name.c_str(), O_PATH | O_NOFOLLOW | O_CLOEXEC))) {}
     Target(const luciole::Location& source, const luciole::CancelToken& token)
-        : provider(std::in_place, source, token), providerParent(std::in_place, *source.parent(), token, true) {}
+        : provider(std::in_place, source, token, false, luciole::ProviderItem::Proof::Revision),
+          providerParent(
+              std::in_place, *source.parent(), token, true, luciole::ProviderItem::Proof::ContainingDirectory
+          ) {}
   };
   struct Reply {
     std::shared_ptr<Target> target;
@@ -107,13 +111,17 @@ bool luciole::RenameService::prepare(const Location& source) {
       .status = RenameStatus::Preparing, .source = source, .destination = std::nullopt, .error = {}, .receipt = {}
   };
   State::launch(m_state, [source](const CancelToken& token) {
-    if (source.isAdmin()) {
+    // A mounted remote provider has a GVfs FUSE path, but its rename must use the provider's GIO move, not a POSIX
+    // rename of the FUSE path.
+    const bool provider = source.isAdmin()
+        || (!source.isNative() && transferLocationSupported(source) && !source.isTrash() && !source.isRecent());
+    if (provider) {
       if (!source.parent()) {
         throwFileError(FileErrorKind::InvalidArgument, i18n::tr("rename.error.root"));
       }
       return Reply{.target = std::make_shared<Target>(source, token), .destination = {}, .receipt = {}};
     }
-    const auto path = source.nativePath();
+    const auto path = source.isNative() ? source.nativePath() : std::nullopt;
     if (!path) {
       throwFileError(FileErrorKind::Unsupported, i18n::tr("rename.error.remote-unsupported"));
     }

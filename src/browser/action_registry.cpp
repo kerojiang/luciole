@@ -30,7 +30,7 @@ namespace {
     const auto status = c.model.snapshot().status;
     return status == luciole::DirectoryStatus::Ready || status == luciole::DirectoryStatus::Loading;
   }
-  bool native(const R& r) { return r.folder && r.folder->nativePath().has_value(); }
+  bool native(const R& r) { return r.folder && r.folder->isNative(); }
   State writable(const C& c) {
     if (c.operationsBusy) {
       return unavailable("actions.operation.busy");
@@ -86,10 +86,10 @@ namespace {
     return {};
   }
   State createItem(const C& c, const R& r) {
-    if ((!native(r) && !(r.folder && r.folder->isAdmin())) || !c.query.empty() || !ready(c)) {
-      return unavailable("actions.folder.needs-native");
+    if (!r.folder || !transferLocationSupported(*r.folder) || !c.query.empty() || !ready(c)) {
+      return unavailable("actions.folder.needs-supported");
     }
-    if (c.model.snapshot().metadata.access.write == false) {
+    if (c.model.snapshot().metadata.access.write == false && native(r)) {
       return unavailable("actions.folder.write-not-permitted");
     }
     return writable(c);
@@ -108,7 +108,8 @@ namespace {
     if ((transferDeviceDestination(*r.folder) || r.folder->uri().starts_with("afc:")) && !c.clipboardHasFiles) {
       return unavailable("actions.clipboard.image-not-local");
     }
-    if (c.model.snapshot().metadata.access.write == false || c.model.snapshot().metadata.filesystem.readOnly == true) {
+    if ((c.model.snapshot().metadata.access.write == false && native(r))
+        || c.model.snapshot().metadata.filesystem.readOnly == true) {
       return unavailable("actions.folder.write-not-permitted");
     }
     return writable(c);
@@ -130,7 +131,11 @@ namespace {
       }
     }
     if (!all(c, r, [&](const DirectoryEntry& entry) {
-          return rename ? entry.location().nativePath().has_value() || (single(r) && entry.location().isAdmin())
+          const auto location = entry.location();
+          // Single renames use RenameService, which also handles supported remote providers; batch rename
+          // stays on local POSIX folders.
+          return rename ? (single(r) ? luciole::transferLocationSupported(location)
+                                     : location.isNative() && location.nativePath().has_value())
                         : luciole::trashAvailable(entry);
         })) {
       return unavailable(rename ? "actions.operation.native-only" : "actions.operation.provider-denied");
@@ -190,12 +195,12 @@ namespace {
   bool extractableArchive(const DirectoryEntry& entry) {
     return entry.type == FileType::Regular
         && !entry.symlink
-        && entry.location().nativePath().has_value()
+        && entry.location().isNative()
         && entry.access.read.value_or(true)
         && luciole::isSupportedArchive(entry.location(), entry.contentType.value_or(""));
   }
   bool compressible(const DirectoryEntry& entry) {
-    return entry.location().nativePath().has_value()
+    return entry.location().isNative()
         && entry.access.read.value_or(true)
         && (entry.type == FileType::Regular || entry.type == FileType::Directory || entry.symlink);
   }
@@ -211,7 +216,7 @@ namespace {
       return unavailable("actions.operation.busy");
     }
     if (!all(c, r, [](const DirectoryEntry& entry) {
-          return entry.location().nativePath().has_value() && entry.access.read.value_or(true);
+          return entry.location().isNative() && entry.access.read.value_or(true);
         })) {
       return unavailable("actions.archive.not-readable");
     }
@@ -327,7 +332,7 @@ namespace {
                 c, r,
                 [](const DirectoryEntry& entry) {
                   return entry.type == FileType::Directory
-                      && entry.location().nativePath().has_value()
+                      && entry.location().isNative()
                       && entry.access.execute.value_or(true);
                 }
             ),
@@ -344,7 +349,7 @@ namespace {
                 c, r,
                 [](const DirectoryEntry& entry) {
                   const auto location = entry.location();
-                  return location.nativePath().has_value()
+                  return location.isNative()
                       && !location.isTrash()
                       && entry.identity().has_value()
                       && (entry.type == FileType::Regular

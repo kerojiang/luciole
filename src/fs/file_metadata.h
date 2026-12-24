@@ -60,6 +60,10 @@ namespace luciole {
     std::optional<bool> remove;
     bool operator==(const FileAccess&) const = default;
   };
+  // GVfs backends report false for can-write/rename/delete when they have no permission facts (GVfs 1.62 FTP reports
+  // false without even inspecting the server), so denied mutation rights from a remote provider are unknown, not
+  // denials; the backend still rejects a real permission failure when the operation runs.
+  FileAccess remoteFileAccess(FileAccess access);
 
   struct FilesystemInfo {
     std::optional<bool> readOnly;

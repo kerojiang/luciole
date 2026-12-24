@@ -109,7 +109,7 @@ namespace {
     if (!first) {
       luciole::throwFileError(FileErrorKind::InvalidArgument, i18n::tr("rename.service.select-native"));
     }
-    if (!first->nativePath()) {
+    if (!first->isNative() || !first->nativePath()) {
       luciole::throwFileError(FileErrorKind::Unsupported, i18n::tr("rename.service.non-native"));
     }
     auto prepared = std::make_shared<Prepared>(*first);

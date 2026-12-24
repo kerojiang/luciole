@@ -89,6 +89,19 @@ luciole::FileAccess luciole::readFileAccess(GFileInfo* info) {
   };
 }
 
+luciole::FileAccess luciole::remoteFileAccess(FileAccess access) {
+  const auto unknownUnlessAllowed = [](std::optional<bool>& value) {
+    if (value == false) {
+      value.reset();
+    }
+  };
+  unknownUnlessAllowed(access.write);
+  unknownUnlessAllowed(access.rename);
+  unknownUnlessAllowed(access.trash);
+  unknownUnlessAllowed(access.remove);
+  return access;
+}
+
 luciole::FilesystemInfo luciole::readFilesystemInfo(GFileInfo* info) {
   FilesystemInfo result{
       .readOnly = infoBoolean(info, G_FILE_ATTRIBUTE_FILESYSTEM_READONLY),

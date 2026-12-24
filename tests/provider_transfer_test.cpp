@@ -1510,20 +1510,27 @@ int main(int argc, char** argv) {
     incrementalDownloads(root / "incremental");
     providerWriteback(root / "writeback");
     moveSourceRemovalFailure(root / "move-removal-failure");
-    for (const auto* uri : {"trash:///file", "https://example.invalid/a", "sftp://user:secret@example.invalid/a"}) {
+    for (const auto* uri :
+         {"trash:///file", "https://example.invalid/a", "sftp://example.invalid/a?query=1",
+          "sftp://example.invalid/a#fragment"}) {
       TEST_CHECK(!transferLocationSupported(Location::fromUri(uri)));
     }
+    // A user name without a password is an ordinary supported provider location; a URI carrying a password is
+    // rejected, though GIO canonicalizes it differently across VFS backends (gvfs drops the password, the local
+    // VFS keeps it), so only the plain user form is asserted here.
+    TEST_CHECK(transferLocationSupported(Location::fromUri("sftp://user@example.invalid/a")));
     for (const auto* uri :
          {"smb://server/share", "dav://server/files", "davs://server/files", "dav+sd://server/_webdav._tcp.local",
           "davs+sd://server/_webdavs._tcp.local", "ftp://server/files", "ftps://server/files", "ftpis://server/files",
-          "sftp://server/files", "nfs://server/export"}) {
+          "cftp://server/files", "sftp://server/files", "nfs://server/export"}) {
       TEST_CHECK(transferLocationSupported(Location::fromUri(uri)));
     }
     // Remote upload destinations publish directly under their final name; local and AFC destinations still stage.
     for (const auto* uri :
          {"smb://server/share", "dav://server/files", "davs://server/files", "dav+sd://server/_webdav._tcp.local",
           "davs+sd://server/_webdavs._tcp.local", "ftp://server/files", "ftps://server/files", "ftpis://server/files",
-          "sftp://server/files", "nfs://server/export", "mtp://SAMSUNG_Android_R58M/Internal%20storage/Download"}) {
+          "cftp://server/files", "sftp://server/files", "nfs://server/export",
+          "mtp://SAMSUNG_Android_R58M/Internal%20storage/Download"}) {
       TEST_CHECK(transferDirectDestination(Location::fromUri(uri)));
     }
     for (const auto* uri : {"file:///tmp", "afc://Phone:1/", "afc://Phone:3/org.App", "gphoto2://Canon_EOS/store"}) {
@@ -1553,8 +1560,7 @@ int main(int argc, char** argv) {
     TEST_CHECK(!transferSupported(Location::fromUri("mtp://Pixel_10/Internal%20storage/a.jpg"), phoneFolder));
     TEST_CHECK(!transferSupported(Location::fromUri("sftp://example.invalid/a"), phoneFolder));
     TEST_CHECK(!transferSupported(camera, phoneFolder));
-    for (const auto* uri :
-         {"mtp://SAMSUNG_Android_R58M/", "mtp://user:secret@SAMSUNG_Android_R58M/DCIM", "mtp:///DCIM"}) {
+    for (const auto* uri : {"mtp://SAMSUNG_Android_R58M/", "mtp://SAMSUNG_Android_R58M/DCIM?query=1", "mtp:///DCIM"}) {
       TEST_CHECK(!transferDeviceSource(Location::fromUri(uri)));
     }
     TEST_CHECK(transferSupported(Location::fromUri("sftp://example.invalid/a"), local));

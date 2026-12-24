@@ -1,6 +1,7 @@
 #include "operations/provider_item.h"
 
 #include "fs/directory_entries.h"
+#include "fs/file_error.h"
 #include "fs/filename.h"
 #include "i18n/i18n.h"
 
@@ -118,6 +119,17 @@ namespace {
       throwFileError(FileErrorKind::InvalidArgument, *problem);
     }
   }
+  // GVfs remote backends report access::can-delete=false when they do not implement the attribute (GVfs 1.62 FTP
+  // returns false without asking the server), so only local filesystems and device/admin namespaces are trusted to
+  // refuse deletion from that bit; remote providers are left to reject a real denial on the delete request.
+  bool trustsDeletionAccess(const Location& location) {
+    const auto& uri = location.uri();
+    return location.isNative()
+        || location.isAdmin()
+        || uri.starts_with("mtp:")
+        || uri.starts_with("gphoto2:")
+        || uri.starts_with("afc:");
+  }
 } // namespace
 
 luciole::ProviderItem::ProviderItem(Location location, const CancelToken& token, bool follow, Proof proof)
@@ -143,7 +155,7 @@ void luciole::ProviderItem::requireSelection(const DirectoryEntry& entry) const 
       || (entry.contentRevision && entry.contentRevision != readChangeRevision(m_info.get()))) {
     throwFileError(FileErrorKind::Changed, i18n::tr("trash.delete.selection-changed"));
   }
-  if (infoBoolean(m_info.get(), G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE) == false) {
+  if (trustsDeletionAccess(m_location) && infoBoolean(m_info.get(), G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE) == false) {
     throwFileError(FileErrorKind::Denied, i18n::tr("transfer.provider-item.delete-denied"));
   }
 }
@@ -161,7 +173,9 @@ void luciole::ProviderItem::requireCurrent(const CancelToken& token, bool conten
       || readIsSymlink(m_info.get()) != readIsSymlink(now.get())) {
     throwFileError(FileErrorKind::Changed, i18n::tr("transfer.provider-item.replaced"));
   }
-  if (deleting && infoBoolean(now.get(), G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE) == false) {
+  if (deleting
+      && trustsDeletionAccess(m_location)
+      && infoBoolean(now.get(), G_FILE_ATTRIBUTE_ACCESS_CAN_DELETE) == false) {
     throwFileError(FileErrorKind::Denied, i18n::tr("transfer.provider-item.delete-denied"));
   }
   if (!content) {
@@ -199,6 +213,21 @@ luciole::Location luciole::createProviderItem(
     }
     return destination;
   }
+  GError* queryError = nullptr;
+  const GioPtr<GFileInfo> existing(g_file_query_info(
+      gioFile(destination).get(), G_FILE_ATTRIBUTE_STANDARD_TYPE, G_FILE_QUERY_INFO_NOFOLLOW_SYMLINKS,
+      gioCancellable(token), &queryError
+  ));
+  if (existing) {
+    throwErrno(EEXIST);
+  }
+  if (queryError) {
+    if (queryError->domain == G_IO_ERROR && queryError->code == G_IO_ERROR_NOT_FOUND) {
+      g_clear_error(&queryError);
+    } else {
+      fail(queryError);
+    }
+  }
   const GString uuid(g_uuid_string_random());
   const auto temporary = parent.location().child(".luciole-create-" + std::string(uuid.get()));
   const GioPtr<GFileOutputStream> stream(
@@ -209,7 +238,7 @@ luciole::Location luciole::createProviderItem(
   }
   std::optional<ProviderItem> owned;
   try {
-    owned.emplace(temporary, CancelToken{});
+    owned.emplace(temporary, CancelToken{}, false, ProviderItem::Proof::Revision);
     write(G_OUTPUT_STREAM(stream.get()));
     if (!g_output_stream_close(G_OUTPUT_STREAM(stream.get()), gioCancellable(token), &error)) {
       fail(error);
@@ -237,6 +266,84 @@ luciole::Location luciole::createProviderItem(
   }
 }
 
+luciole::Location luciole::replaceProviderItem(
+    const ProviderItem& parent, const std::string& name, const CancelToken& token,
+    const std::function<void(GOutputStream*)>& write
+) {
+  nameCheck(name);
+  parent.requireCurrent(token, false);
+  if (!parent.directory()) {
+    throwFileError(FileErrorKind::NotDirectory, i18n::tr("transfer.provider-item.not-folder"));
+  }
+  const auto destination = parent.location().child(name);
+  // Reject a missing, directory or link target before touching anything at the destination path.
+  const GioPtr<GFileInfo> present = query(destination, token, false, ProviderItem::Proof::Revision);
+  if (g_file_info_get_file_type(present.get()) != G_FILE_TYPE_REGULAR || readIsSymlink(present.get())) {
+    throwFileError(FileErrorKind::InvalidArgument, i18n::tr("create.service.replace-file"));
+  }
+  const auto flags = static_cast<GFileCopyFlags>(G_FILE_COPY_NOFOLLOW_SYMLINKS | G_FILE_COPY_NO_FALLBACK_FOR_MOVE);
+  // GVfs FTP rejects a move onto an existing path, so keep the old file under a private name, move the new
+  // upload into the final name, then drop the old file; a failed upload restores the old name.
+  const GString backupUuid(g_uuid_string_random());
+  const auto backup = parent.location().child(".luciole-replace-" + std::string(backupUuid.get()));
+  GError* error = nullptr;
+  check(token);
+  if (!g_file_move(
+          gioFile(destination).get(), gioFile(backup).get(), flags, gioCancellable(token), nullptr, nullptr, &error
+      )) {
+    fail(error);
+  }
+  const GString uuid(g_uuid_string_random());
+  const auto temporary = parent.location().child(".luciole-create-" + std::string(uuid.get()));
+  bool staged = false;
+  try {
+    const GioPtr<GFileOutputStream> stream(
+        g_file_create(gioFile(temporary).get(), G_FILE_CREATE_PRIVATE, gioCancellable(token), &error)
+    );
+    if (!stream) {
+      fail(error);
+    }
+    staged = true;
+    write(G_OUTPUT_STREAM(stream.get()));
+    if (!g_output_stream_close(G_OUTPUT_STREAM(stream.get()), gioCancellable(token), &error)) {
+      fail(error);
+    }
+    parent.requireCurrent(token, false);
+    check(token);
+    if (!g_file_move(
+            gioFile(temporary).get(), gioFile(destination).get(), flags, gioCancellable(token), nullptr, nullptr, &error
+        )) {
+      fail(error);
+    }
+  } catch (...) {
+    const auto original = currentFileError();
+    if (staged) {
+      GError* ignored = nullptr;
+      (void)g_file_delete(gioFile(temporary).get(), nullptr, &ignored);
+      if (ignored) {
+        g_clear_error(&ignored);
+      }
+    }
+    GError* restoreError = nullptr;
+    if (!g_file_move(
+            gioFile(backup).get(), gioFile(destination).get(), flags, nullptr, nullptr, nullptr, &restoreError
+        )) {
+      const GErrorPtr failure(restoreError);
+      throwFileError(
+          FileErrorKind::Other,
+          original.message + " " + i18n::tr("transfer.provider-item.temp-remains", "path", backup.uri())
+      );
+    }
+    throw FileErrorException(original);
+  }
+  GError* cleanupError = nullptr;
+  (void)g_file_delete(gioFile(backup).get(), nullptr, &cleanupError);
+  if (cleanupError) {
+    g_clear_error(&cleanupError);
+  }
+  return destination;
+}
+
 luciole::Location
 luciole::renameProviderItem(const ProviderItem& source, const std::string& name, const CancelToken& token) {
   nameCheck(name);
@@ -244,7 +351,7 @@ luciole::renameProviderItem(const ProviderItem& source, const std::string& name,
   if (!parentLocation) {
     throwFileError(FileErrorKind::InvalidArgument, i18n::tr("transfer.provider-item.root-rename"));
   }
-  const ProviderItem parent(*parentLocation, token, true);
+  const ProviderItem parent(*parentLocation, token, true, ProviderItem::Proof::ContainingDirectory);
   const auto destination = parentLocation->child(name);
   source.requireCurrent(token);
   parent.requireCurrent(token, false);

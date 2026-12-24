@@ -38,6 +38,7 @@ namespace {
         || value == "ftp"
         || value == "ftps"
         || value == "ftpis"
+        || value == "cftp"
         || value == "dav"
         || value == "davs";
   }
@@ -46,7 +47,7 @@ namespace {
     if (scheme == "smb") {
       return "smb";
     }
-    if (scheme == "ftp" || scheme == "ftps" || scheme == "ftpis") {
+    if (scheme == "ftp" || scheme == "ftps" || scheme == "ftpis" || scheme == "cftp") {
       return "ftp";
     }
     if (scheme == "sftp" || scheme == "ssh") {
